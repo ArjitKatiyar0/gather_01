@@ -4,9 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import Database from "better-sqlite3";
+import { PGlite } from "@electric-sql/pglite";
 import { createApp } from "../server/app.js";
-import { openDatabase } from "../server/db.js";
+import { createPostgresDatabase, openDatabase } from "../server/db.js";
 import { createEventHub } from "../server/events.js";
+import { validateBlobMedia } from "../server/media.js";
 
 let server;
 let db;
@@ -292,6 +294,17 @@ test("development demo seed and frontend are available", async () => {
   assert.match(html, /data-view="saved"/);
 });
 
+test("Blob media references reject unsupported and external uploads", async () => {
+  await assert.rejects(
+    validateBlobMedia({ url: "https://example.com/image.png", type: "image/png" }),
+    error => error.status === 400 && error.code === "INVALID_MEDIA"
+  );
+  await assert.rejects(
+    validateBlobMedia({ url: "https://gather.public.blob.vercel-storage.com/image.png", type: "text/html" }),
+    error => error.status === 400 && error.code === "INVALID_MEDIA"
+  );
+});
+
 test("existing SQLite databases receive media columns without data loss", () => {
   const filename = path.join(temporaryDirectory, "legacy.sqlite");
   const legacyDb = new Database(filename);
@@ -505,7 +518,7 @@ test("production sessions use secure cookies and production headers", async () =
 
   try {
     const config = await fetch(`http://127.0.0.1:${productionServer.address().port}/api/config`);
-    assert.deepEqual(await config.json(), { demoAccountAvailable: false });
+    assert.deepEqual(await config.json(), { demoAccountAvailable: false, blobUploadsEnabled: false });
     const response = await fetch(`http://127.0.0.1:${productionServer.address().port}/api/auth/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -518,5 +531,83 @@ test("production sessions use secure cookies and production headers", async () =
     await new Promise((resolve, reject) => {
       productionServer.close(error => error ? reject(error) : resolve());
     });
+  }
+});
+
+test("PostgreSQL storage supports registration, feed search, and likes", async () => {
+  const engine = new PGlite();
+  const query = async (sql, parameters = []) => {
+    if (sql.includes(";")) {
+      await engine.exec(sql);
+      return { rows: [], rowCount: 0 };
+    }
+    const result = await engine.query(sql, parameters);
+    return { rows: result.rows, rowCount: result.affectedRows ?? result.rows.length };
+  };
+  const pool = {
+    query,
+    async connect() {
+      return { query, release() {} };
+    },
+    end() {
+      return engine.close();
+    }
+  };
+  const postgresDb = createPostgresDatabase(pool);
+  const postgresServer = createApp({
+    db: postgresDb,
+    events: createEventHub(),
+    serveStatic: false
+  }).listen(0, "127.0.0.1");
+  await new Promise((resolve, reject) => {
+    postgresServer.once("listening", resolve);
+    postgresServer.once("error", reject);
+  });
+
+  const endpoint = `http://127.0.0.1:${postgresServer.address().port}`;
+  const send = async (route, { method = "GET", body, cookie } = {}) => {
+    const response = await fetch(`${endpoint}${route}`, {
+      method,
+      headers: {
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        ...(cookie ? { Cookie: cookie } : {})
+      },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+    return {
+      response,
+      payload: response.status === 204 ? null : await response.json(),
+      cookie: response.headers.getSetCookie?.()[0]?.split(";")[0] ?? null
+    };
+  };
+
+  try {
+    const registration = await send("/api/auth/register", {
+      method: "POST",
+      body: { name: "Neon User", email: "neon@example.com", password: "A-strong-test-password" }
+    });
+    assert.equal(registration.response.status, 201);
+
+    const created = await send("/api/posts", {
+      method: "POST",
+      cookie: registration.cookie,
+      body: { text: "Postgres keeps this moment" }
+    });
+    assert.equal(created.response.status, 201);
+
+    const search = await send("/api/posts?search=keeps");
+    assert.equal(search.response.status, 200);
+    assert.equal(search.payload.posts[0].id, created.payload.post.id);
+
+    const liked = await send(`/api/posts/${created.payload.post.id}/like`, {
+      method: "POST",
+      cookie: registration.cookie
+    });
+    assert.deepEqual(liked.payload, { liked: true, likes: 1 });
+  } finally {
+    await new Promise((resolve, reject) => {
+      postgresServer.close(error => error ? reject(error) : resolve());
+    });
+    await postgresDb.close();
   }
 });

@@ -1,15 +1,19 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { unlink } from "node:fs/promises";
-import path from "node:path";
 import { Router } from "express";
 import bcrypt from "bcryptjs";
 import { requireAuth } from "../auth-middleware.js";
 import { HttpError } from "../errors.js";
-import { createMediaUpload, persistMedia } from "../media.js";
+import {
+  createMediaUpload,
+  deleteMedia,
+  deleteMediaUrl,
+  MAX_AVATAR_BYTES,
+  persistMedia,
+  validateBlobMedia
+} from "../media.js";
 
 const SESSION_DAYS = 14;
 const COOKIE_NAME = "gather_session";
-const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
 const avatarUpload = createMediaUpload({ imagesOnly: true, maxFileBytes: MAX_AVATAR_BYTES });
 
 function parseAvatarUpload(request, response, next) {
@@ -43,11 +47,11 @@ function publicUser(user) {
   };
 }
 
-function setSession(db, user, response, secureCookie) {
+async function setSession(db, user, response, secureCookie) {
   const token = randomBytes(32).toString("base64url");
   const tokenHash = createHash("sha256").update(token).digest("hex");
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000).toISOString();
-  db.prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
+  await db.prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
     .run(tokenHash, user.id, expiresAt);
   response.cookie(COOKIE_NAME, token, {
     httpOnly: true,
@@ -81,7 +85,7 @@ export function createAuthRouter(db, { secureCookie }) {
     if (password.length < 10 || Buffer.byteLength(password, "utf8") > 72) {
       throw new HttpError(400, "INVALID_PASSWORD", "Use a password of 10–72 bytes.");
     }
-    if (findByEmail.get(email)) {
+    if (await findByEmail.get(email)) {
       throw new HttpError(409, "EMAIL_TAKEN", "An account with that email already exists.");
     }
 
@@ -93,26 +97,26 @@ export function createAuthRouter(db, { secureCookie }) {
       password_hash: passwordHash,
       avatar_color: "#8f78d6"
     };
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO users (id, display_name, email, password_hash, avatar_color)
-      VALUES (@id, @display_name, @email, @password_hash, @avatar_color)
-    `).run(user);
-    response.status(201).json({ user: setSession(db, user, response, secureCookie) });
+      VALUES (?, ?, ?, ?, ?)
+    `).run(user.id, user.display_name, user.email, user.password_hash, user.avatar_color);
+    response.status(201).json({ user: await setSession(db, user, response, secureCookie) });
   });
 
   router.post("/login", async (request, response) => {
     const email = typeof request.body.email === "string" ? request.body.email.trim().toLowerCase() : "";
     const password = typeof request.body.password === "string" ? request.body.password : "";
-    const user = findByEmail.get(email);
+    const user = await findByEmail.get(email);
 
     if (!user || !(await bcrypt.compare(password, user.password_hash))) {
       throw new HttpError(401, "INVALID_CREDENTIALS", "That email and password combination was not found.");
     }
 
-    response.json({ user: setSession(db, user, response, secureCookie) });
+    response.json({ user: await setSession(db, user, response, secureCookie) });
   });
 
-  router.put("/profile", requireAuth, (request, response) => {
+  router.put("/profile", requireAuth, async (request, response) => {
     const name = typeof request.body.name === "string" ? request.body.name.trim() : "";
     const bio = typeof request.body.bio === "string" ? request.body.bio.trim() : "";
     const color = request.body.color;
@@ -126,47 +130,49 @@ export function createAuthRouter(db, { secureCookie }) {
     if (!colors.has(color)) {
       throw new HttpError(400, "INVALID_COLOR", "Choose a profile color from the available options.");
     }
-    db.prepare("UPDATE users SET display_name = ?, bio = ?, avatar_color = ? WHERE id = ?")
+    await db.prepare("UPDATE users SET display_name = ?, bio = ?, avatar_color = ? WHERE id = ?")
       .run(name, bio, color, request.user.id);
-    const user = db.prepare("SELECT * FROM users WHERE id = ?").get(request.user.id);
+    const user = await db.prepare("SELECT * FROM users WHERE id = ?").get(request.user.id);
     response.json({ user: publicUser(user) });
   });
 
   router.put("/profile/avatar", requireAuth, parseAvatarUpload, async (request, response) => {
-    if (!request.file) {
+    if (!request.file && !request.body.media) {
       throw new HttpError(400, "INVALID_INPUT", "Choose a profile picture to upload.");
     }
 
-    const media = await persistMedia(request.file, request.app.locals.mediaDirectory);
+    const media = request.file
+      ? await persistMedia(request.file, request.app.locals.mediaDirectory)
+      : await validateBlobMedia(request.body.media);
     try {
-      db.prepare("UPDATE users SET avatar_url = ? WHERE id = ?").run(media.url, request.user.id);
+      await db.prepare("UPDATE users SET avatar_url = ? WHERE id = ?").run(media.url, request.user.id);
     } catch (error) {
-      await unlink(media.storagePath);
+      await deleteMedia(media);
       throw error;
     }
 
-    const previousAvatar = /^\/uploads\/([a-f0-9-]{36}\.(?:jpg|png|gif|webp))$/i
-      .exec(request.user.avatar_url ?? "")?.[1];
-    if (previousAvatar) {
+    if (request.user.avatar_url && request.user.avatar_url !== media.url) {
       try {
-        await unlink(path.join(request.app.locals.mediaDirectory, previousAvatar));
+        await deleteMediaUrl(request.user.avatar_url, request.app.locals.mediaDirectory);
       } catch (error) {
-        if (error.code !== "ENOENT") console.error("Could not remove the previous profile picture.", error);
+        if (error.code !== "ENOENT") {
+          console.error("Could not remove the previous profile picture.", error);
+        }
       }
     }
 
-    const user = db.prepare("SELECT * FROM users WHERE id = ?").get(request.user.id);
+    const user = await db.prepare("SELECT * FROM users WHERE id = ?").get(request.user.id);
     response.json({ user: publicUser(user) });
   });
 
-  router.put("/settings", requireAuth, (request, response) => {
+  router.put("/settings", requireAuth, async (request, response) => {
     const { theme, liveUpdates } = request.body;
     if (!["light", "dark", "system"].includes(theme) || typeof liveUpdates !== "boolean") {
       throw new HttpError(400, "INVALID_SETTINGS", "Choose a valid appearance and live feed setting.");
     }
-    db.prepare("UPDATE users SET theme = ?, live_updates = ? WHERE id = ?")
-      .run(theme, Number(liveUpdates), request.user.id);
-    const user = db.prepare("SELECT * FROM users WHERE id = ?").get(request.user.id);
+    await db.prepare("UPDATE users SET theme = ?, live_updates = ? WHERE id = ?")
+      .run(theme, db.isPostgres ? liveUpdates : Number(liveUpdates), request.user.id);
+    const user = await db.prepare("SELECT * FROM users WHERE id = ?").get(request.user.id);
     response.json({ user: publicUser(user) });
   });
 
@@ -175,7 +181,7 @@ export function createAuthRouter(db, { secureCookie }) {
       ? request.body.currentPassword
       : "";
     const newPassword = typeof request.body.newPassword === "string" ? request.body.newPassword : "";
-    const user = db.prepare("SELECT password_hash FROM users WHERE id = ?").get(request.user.id);
+    const user = await db.prepare("SELECT password_hash FROM users WHERE id = ?").get(request.user.id);
     if (!(await bcrypt.compare(currentPassword, user.password_hash))) {
       throw new HttpError(401, "INVALID_PASSWORD", "Your current password is incorrect.");
     }
@@ -183,15 +189,15 @@ export function createAuthRouter(db, { secureCookie }) {
       throw new HttpError(400, "INVALID_PASSWORD", "Use a new password of 10–72 bytes.");
     }
     const passwordHash = await bcrypt.hash(newPassword, 12);
-    db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(passwordHash, request.user.id);
+    await db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(passwordHash, request.user.id);
     response.json({ updated: true });
   });
 
-  router.post("/logout", (request, response) => {
+  router.post("/logout", async (request, response) => {
     const token = request.cookies?.[COOKIE_NAME];
     if (token) {
       const tokenHash = createHash("sha256").update(token).digest("hex");
-      db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(tokenHash);
+      await db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(tokenHash);
     }
     response.clearCookie(COOKIE_NAME, {
       httpOnly: true,

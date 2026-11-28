@@ -10,7 +10,7 @@ export function createAuthMiddleware(db) {
     WHERE sessions.token_hash = ? AND sessions.expires_at > ?
   `);
 
-  return function loadUser(request, response, next) {
+  return async function loadUser(request, response, next) {
     const token = request.cookies?.gather_session;
     if (!token) {
       request.user = null;
@@ -19,9 +19,12 @@ export function createAuthMiddleware(db) {
     }
 
     const tokenHash = createHash("sha256").update(token).digest("hex");
-    const user = findSession.get(tokenHash, new Date().toISOString());
-    request.user = user ?? null;
-    next();
+    try {
+      request.user = await findSession.get(tokenHash, new Date().toISOString()) ?? null;
+      next();
+    } catch (error) {
+      next(error);
+    }
   };
 }
 

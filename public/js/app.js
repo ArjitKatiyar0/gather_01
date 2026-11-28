@@ -28,6 +28,14 @@ const featureDemo = document.querySelector(".feature-demo");
 const maxMediaBytes = 20 * 1024 * 1024;
 const maxAvatarBytes = 5 * 1024 * 1024;
 const allowedAvatarTypes = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
+const mediaExtensions = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/gif": "gif",
+  "image/webp": "webp",
+  "video/mp4": "mp4",
+  "video/webm": "webm"
+};
 
 const state = {
   user: null,
@@ -49,6 +57,7 @@ const state = {
   paused: false,
   authMode: "login",
   demoAccountAvailable: false,
+  blobUploadsEnabled: false,
   story: null,
   loading: false,
   featureDemo: {
@@ -61,9 +70,9 @@ const state = {
   }
 };
 
-let eventSource;
 let toastTimer;
 let refreshTimer;
+let liveRefreshTimer;
 const previewUrls = new WeakMap();
 
 function initials(name) {
@@ -137,6 +146,22 @@ function mediaFormData(text, file) {
   if (text.trim()) formData.set("text", text.trim());
   if (file) formData.set("media", file, file.name);
   return formData;
+}
+
+async function uploadMedia(file, purpose) {
+  if (!file || !state.blobUploadsEnabled) return null;
+  const extension = mediaExtensions[file.type];
+  if (!extension) {
+    throw new ApiError(415, "UNSUPPORTED_MEDIA_TYPE", "Choose a supported image or video file.");
+  }
+  const { upload } = await import("./blob-upload.bundle.js");
+  const blob = await upload(`uploads/${crypto.randomUUID()}.${extension}`, file, {
+    access: "public",
+    handleUploadUrl: "/api/media/upload",
+    contentType: file.type,
+    clientPayload: JSON.stringify({ purpose })
+  });
+  return { url: blob.url, type: file.type };
 }
 
 function setAvatarContent(avatar, person) {
@@ -1006,43 +1031,35 @@ function scheduleRefresh() {
 function connectLiveFeed() {
   const liveUpdatesDisabled = state.user && !state.user.liveUpdates;
   if (liveUpdatesDisabled) {
-    eventSource?.close();
-    eventSource = null;
+    window.clearInterval(liveRefreshTimer);
+    liveRefreshTimer = null;
     liveIndicator.classList.add("paused");
-    liveMessage.textContent = "Live feed updates are off in app settings";
+    liveMessage.textContent = "Feed refreshes are off in app settings";
     pauseButton.hidden = true;
     return;
   }
   pauseButton.hidden = false;
-  if (state.paused || eventSource) return;
+  if (state.paused || liveRefreshTimer) return;
   liveIndicator.classList.remove("paused");
-  eventSource = new EventSource("/api/events");
-  eventSource.addEventListener("feed", event => {
-    const message = JSON.parse(event.data);
-    if (message.type === "post.created") {
-      liveMessage.textContent = "A new moment just arrived";
-      scheduleRefresh();
-      window.setTimeout(() => {
-        if (!state.paused) liveMessage.textContent = "Live feed · updates instantly";
-      }, 2400);
-    } else if (message.type === "post.updated" || message.type === "story.created") {
-      scheduleRefresh();
-    }
-  });
-  eventSource.onerror = () => {
-    if (!state.paused) liveMessage.textContent = "Reconnecting to your circle…";
-  };
+  liveMessage.textContent = "Live feed · refreshes every 30 seconds";
+  liveRefreshTimer = window.setInterval(() => {
+    if (document.visibilityState === "hidden") return;
+    if (state.activeView === "saved") loadSavedPosts();
+    else if (state.activeView === "communities") loadCommunities();
+    else loadFeed();
+    if (state.activeView === "home") loadStories();
+  }, 30_000);
 }
 
 function setFeedPaused(paused) {
   state.paused = paused;
   liveIndicator.classList.toggle("paused", paused);
-  liveMessage.textContent = paused ? "Live feed paused · your place is saved" : "Live feed · updates instantly";
+  liveMessage.textContent = paused ? "Live feed paused · your place is saved" : "Live feed · refreshes every 30 seconds";
   pauseButton.textContent = paused ? "Resume feed" : "Pause feed";
   pauseButton.setAttribute("aria-pressed", String(paused));
   if (paused) {
-    eventSource?.close();
-    eventSource = null;
+    window.clearInterval(liveRefreshTimer);
+    liveRefreshTimer = null;
   } else {
     connectLiveFeed();
     loadFeed();
@@ -1296,7 +1313,11 @@ document.querySelector("#composer").addEventListener("submit", async event => {
   }
   publishButton.disabled = true;
   try {
-    const result = await api("/posts", { method: "POST", body: mediaFormData(text, file) });
+    const uploadedMedia = await uploadMedia(file, "post");
+    const body = state.blobUploadsEnabled
+      ? { text, media: uploadedMedia }
+      : mediaFormData(text, file);
+    const result = await api("/posts", { method: "POST", body });
     composeInput.value = "";
     postMediaInput.value = "";
     document.querySelector("#remove-post-media").hidden = true;
@@ -1442,7 +1463,11 @@ storyForm.addEventListener("submit", async event => {
   const submit = form.querySelector("button[type=submit]");
   submit.disabled = true;
   try {
-    await api("/stories", { method: "POST", body: mediaFormData(text, file) });
+    const uploadedMedia = await uploadMedia(file, "story");
+    const body = state.blobUploadsEnabled
+      ? { text, media: uploadedMedia }
+      : mediaFormData(text, file);
+    await api("/stories", { method: "POST", body });
     storyDialog.close();
     storyMediaInput.value = "";
     updateMediaPreview(storyMediaInput, storyMediaPreview);
@@ -1622,9 +1647,15 @@ document.querySelector("#avatar-settings-form").addEventListener("submit", async
   message.hidden = true;
   message.classList.remove("error");
   try {
-    const formData = new FormData();
-    formData.set("avatar", file, file.name);
-    const result = await api("/auth/profile/avatar", { method: "PUT", body: formData });
+    const uploadedMedia = await uploadMedia(file, "avatar");
+    const body = state.blobUploadsEnabled
+      ? { media: uploadedMedia }
+      : (() => {
+        const formData = new FormData();
+        formData.set("avatar", file, file.name);
+        return formData;
+      })();
+    const result = await api("/auth/profile/avatar", { method: "PUT", body });
     state.user = result.user;
     updateAvatarReferences(result.user);
     form.reset();
@@ -1715,6 +1746,7 @@ document.addEventListener("change", event => recordFeatureApplicationUpdate(even
 try {
   const [config, session] = await Promise.all([api("/config"), api("/auth/me")]);
   state.demoAccountAvailable = config.demoAccountAvailable;
+  state.blobUploadsEnabled = config.blobUploadsEnabled;
   setAuthMode(state.authMode);
   state.user = session.user;
   applyTheme(session.user?.theme ?? "system");

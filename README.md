@@ -1,6 +1,6 @@
 # Gather
 
-Gather is a full-stack, real-time social feed. The browser UI is plain JavaScript modules; an Express API handles accounts and feed actions; SQLite stores data between restarts.
+Gather is a full-stack social feed. The browser UI is plain JavaScript modules; an Express API handles accounts and feed actions; SQLite stores local data and PostgreSQL stores deployed data.
 
 ## Requirements
 
@@ -19,7 +19,7 @@ Open [http://localhost:3000](http://localhost:3000). The development server crea
 - Email: `demo@gather.local`
 - Password: `GatherDemo2026!`
 
-Or create an account from the sign-in dialog. Posts, reactions, replies, and stories are stored in SQLite. Posts and story changes are broadcast to connected browsers over Server-Sent Events. Posts and 24-hour stories accept JPEG, PNG, GIF, and WebP images, plus MP4 and WebM videos (up to 20 MB per file).
+Or create an account from the sign-in dialog. Posts, reactions, replies, and stories are stored in SQLite locally and PostgreSQL when deployed. The feed refreshes periodically while open. Posts and 24-hour stories accept JPEG, PNG, GIF, and WebP images, plus MP4 and WebM videos (up to 20 MB per file).
 
 ## Commands
 
@@ -27,6 +27,7 @@ Or create an account from the sign-in dialog. Posts, reactions, replies, and sto
 | --- | --- |
 | `npm run dev` | Start the development server with Node's file watcher |
 | `npm start` | Start the production server |
+| `npm run build` | Bundle the Vercel Blob browser upload client |
 | `npm test` | Run API and persistence tests |
 | `npm run check` | Check server and browser JavaScript syntax |
 
@@ -40,6 +41,8 @@ Copy `.env.example` to `.env` to override local defaults.
 | `PORT` | `3000` | HTTP port |
 | `DATABASE_PATH` | `./data/gather.sqlite` | SQLite file path |
 | `MEDIA_PATH` | `./data/uploads` | Persistent directory for uploaded media |
+| `DATABASE_URL` | unset | Neon PostgreSQL connection string; when set, replaces SQLite |
+| `BLOB_READ_WRITE_TOKEN` | unset | Enables direct-to-Vercel-Blob uploads |
 | `SEED_DEMO_DATA` | enabled outside production | Seed sample users, stories, and posts on an empty database |
 
 Demo data is disabled by default in production. Set `SEED_DEMO_DATA=true` only when you intentionally want the sample accounts and their shared demo password.
@@ -47,7 +50,7 @@ Demo data is disabled by default in production. Set `SEED_DEMO_DATA=true` only w
 ## API
 
 - `GET /api/health` — health check
-- `GET /api/config` — safe frontend configuration (whether development demo data is enabled)
+- `GET /api/config` — safe frontend configuration (demo-account and cloud-upload availability)
 - `GET /api/auth/me` — current signed-in user
 - `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`
 - `PUT /api/auth/profile` — update your display name, bio, and profile color
@@ -67,11 +70,21 @@ Demo data is disabled by default in production. Set `SEED_DEMO_DATA=true` only w
 - `POST /api/posts/:postId/share` — share with the current circle
 - `POST /api/posts/:postId/save` — save or unsave a post
 - `GET /api/stories`, `POST /api/stories` — list and add 24-hour stories; story uploads use the same `text` and optional `media` fields
-- `GET /api/events` — Server-Sent Events stream
 
 Sign-up and login use HTTP-only, same-site session cookies. Passwords are bcrypt-hashed, session tokens are random and stored as hashes, mutation requests are origin-checked, and authentication and write endpoints are rate-limited.
 
 ## Deploy
+
+### Vercel + Neon
+
+This deployment uses Vercel Hobby for the site and API, Neon Free for PostgreSQL, and a public Vercel Blob store for uploads. Neon suspends after inactivity and wakes on the next database request, so the first request can be slower. Free-tier usage limits apply.
+
+1. Push the repository to GitHub and import it into Vercel. Keep the Hobby plan; `vercel.json` configures the API function and static site.
+2. Create a Neon project and add its pooled PostgreSQL connection string to the Vercel project as `DATABASE_URL`.
+3. In Vercel, create a **public** Blob store connected to the project. Enable the `BLOB_READ_WRITE_TOKEN` environment variable for the deployment.
+4. Redeploy after setting both variables. Open `/api/health`, register an account, and test a post and upload.
+
+The deployed database and uploads are separate from the local `data/` folder; local accounts and files are not imported automatically. Do not commit provider tokens.
 
 ### Render
 
