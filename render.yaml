@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: gather-social-feed
+    runtime: node
+    plan: free
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "10000"
+      - key: DATABASE_PATH
+        value: /tmp/gather.sqlite
+      - key: MEDIA_PATH
+        value: /tmp/uploads
+      - key: SEED_DEMO_DATA
+        value: "false"

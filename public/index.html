@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f5f2">
+  <meta name="description" content="A live social feed for sharing moments with your circle.">
+  <title>Gather — Live Social Feed</title>
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#home" aria-label="Gather home">
+      <span class="brand-mark" aria-hidden="true">g</span>
+      <span class="brand-name">gather</span>
+    </a>
+    <label class="search-wrap">
+      <span class="sr-only" hidden>Search posts and people</span>
+      <input id="search" type="search" placeholder="Search posts and people…" autocomplete="off" aria-label="Search posts and people">
+    </label>
+    <div class="top-actions">
+      <div class="account-menu">
+        <button class="profile-menu-toggle" id="profile-menu-toggle" type="button" aria-haspopup="menu" aria-expanded="false">
+          <span class="avatar small" id="header-avatar">G</span>
+          <span class="profile-menu-name" id="header-name">Account</span>
+          <span class="profile-menu-chevron" aria-hidden="true">⌄</span>
+        </button>
+        <div class="profile-menu" id="profile-menu" role="menu" hidden></div>
+      </div>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="left-rail" aria-label="Main navigation">
+      <nav class="nav-list">
+        <a class="nav-link active" href="#home" data-view="home"><span aria-hidden="true">⌂</span> Home</a>
+        <a class="nav-link" href="#discover" data-view="discover"><span aria-hidden="true">◉</span> Discover</a>
+        <a class="nav-link" href="#communities" data-view="communities"><span aria-hidden="true">♡</span> Communities</a>
+        <a class="nav-link" href="#saved" data-view="saved"><span aria-hidden="true">▧</span> Saved posts</a>
+      </nav>
+      <div class="rail-divider"></div>
+      <h2 class="rail-heading">Your circle</h2>
+      <div class="friend"><span class="avatar" style="--avatar-color:#d79182">MC</span> Maya Chen <span class="online-dot"></span></div>
+      <div class="friend"><span class="avatar" style="--avatar-color:#7199a6">JL</span> Jordan Lee <span class="online-dot"></span></div>
+      <div class="friend"><span class="avatar" style="--avatar-color:#c49b62">SP</span> Sam Patel</div>
+      <div class="rail-divider"></div>
+      <p class="rail-footnote">A little corner of the internet for the things worth sharing.</p>
+      <nav class="rail-info-links" aria-label="Gather information">
+        <a href="#about" data-info-link="about">About</a>
+        <a href="#guidelines" data-info-link="guidelines">Guidelines</a>
+        <a href="#privacy" data-info-link="privacy">Privacy</a>
+      </nav>
+    </aside>
+
+    <section class="feed-column" id="feed" aria-label="Social feed">
+      <div class="welcome">
+        <span class="eyebrow" id="today-label"></span>
+        <h1>Your daily dose of good things.</h1>
+        <p>Catch up with your people and the moments they share.</p>
+      </div>
+
+      <section class="feature-demo" aria-labelledby="feature-demo-title">
+        <div class="feature-demo-heading">
+          <div>
+            <span class="eyebrow">Feature spotlight</span>
+            <h2 id="feature-demo-title">DOM manipulation + state management</h2>
+          </div>
+          <span class="feature-demo-badge">Try it</span>
+        </div>
+        <p class="feature-demo-intro">Try these actions—or use the app—and watch its live state and DOM updates here. No sign-in needed.</p>
+        <div class="feature-demo-grid">
+          <div class="feature-demo-post">
+            <div class="feature-demo-author">
+              <span class="avatar" aria-hidden="true">MC</span>
+              <div><strong>Maya Chen</strong><span>Just now · Feature preview</span></div>
+            </div>
+            <p>A little sunshine makes everything feel possible ☀️</p>
+            <div class="feature-demo-actions">
+              <button class="feature-demo-action" type="button" data-demo-action="like" aria-pressed="false">♡ Appreciate <span id="demo-like-count">12</span></button>
+              <button class="feature-demo-action" type="button" data-demo-action="save" aria-pressed="false">▢ Save</button>
+            </div>
+          </div>
+          <div class="feature-demo-state">
+            <span class="feature-demo-state-label"><span class="feature-demo-live-dot"></span> Live UI state</span>
+            <pre aria-live="polite"><code id="demo-state-output">{
+  "liked": false,
+  "likes": 12,
+  "saved": false,
+  "app": {
+    "view": "home",
+    "filter": "for-you",
+    "signedIn": false,
+    "posts": 0,
+    "likedPosts": 0,
+    "savedPosts": 0,
+    "replies": 0,
+    "stories": 0,
+    "uiUpdates": 0,
+    "lastChange": null
+  }
+}</code></pre>
+            <p id="demo-update-message" aria-live="polite">Use any part of the app to see live updates…</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="stories-card" id="stories-card" aria-labelledby="stories-title">
+        <div class="section-heading">
+          <h2 id="stories-title">Stories</h2>
+          <button class="text-button" id="view-stories" type="button">View all</button>
+        </div>
+        <div class="stories" id="stories-list"></div>
+      </section>
+
+      <form class="composer" id="composer">
+        <div class="composer-top">
+          <span class="avatar" style="--avatar-color:#8f78d6" aria-hidden="true">AK</span>
+          <textarea id="post-input" maxlength="280" placeholder="What’s happening in your world?" aria-label="Write a post"></textarea>
+        </div>
+        <div class="composer-bottom">
+          <div class="composer-tools" aria-label="Post options">
+            <label class="tool-button media-picker">▧ Photo / video
+              <input id="post-media" class="file-input" type="file" accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/webm" aria-label="Choose a photo or video for your post">
+            </label>
+            <button class="tool-button" id="remove-post-media" type="button" hidden>Remove media</button>
+            <button class="tool-button" type="button" title="Location sharing is coming soon">⌖ Location</button>
+          </div>
+          <button class="publish-button" id="publish-button" type="submit" disabled>Share post</button>
+        </div>
+        <div class="media-preview" id="post-media-preview" hidden></div>
+      </form>
+
+      <div class="feed-toolbar">
+        <h2 id="feed-title">Happening now</h2>
+        <div class="tabs" role="tablist" aria-label="Feed filter">
+          <button class="tab active" id="for-you-tab" type="button" role="tab" aria-selected="true">For you</button>
+          <button class="tab" id="following-tab" type="button" role="tab" aria-selected="false">Following</button>
+        </div>
+      </div>
+      <div class="live-row" aria-live="polite">
+        <span class="live-indicator" id="live-indicator"></span>
+        <span id="live-message">Live feed · new moments arrive every few seconds</span>
+        <button class="pause-button" id="pause-button" type="button">Pause feed</button>
+      </div>
+      <div class="feed-list" id="feed-list" aria-live="polite"></div>
+      <section id="communities-view" class="communities-view" aria-labelledby="communities-title" hidden>
+        <div class="feed-toolbar">
+          <h2 id="communities-title">People in your community</h2>
+        </div>
+        <p class="community-intro">Follow people to keep their moments close in your circle.</p>
+        <div id="communities-list" class="communities-list"></div>
+      </section>
+      <section id="profile-view" class="profile-view" aria-labelledby="profile-view-title" hidden>
+        <div class="profile-view-heading">
+          <div><span class="eyebrow">Your space</span><h2 id="profile-view-title">Profile</h2></div>
+          <button class="text-button profile-signout" id="profile-signout" type="button">Sign out</button>
+        </div>
+        <section class="profile-summary" aria-label="Your profile summary">
+          <span class="avatar profile-large-avatar" id="profile-avatar">G</span>
+          <div class="profile-summary-main">
+            <h3 id="profile-display-name">Your profile</h3>
+            <p id="profile-email"></p>
+            <p id="profile-bio" class="profile-bio"></p>
+          </div>
+          <div class="profile-stats">
+            <div><strong id="profile-post-count">0</strong><span>posts</span></div>
+            <div><strong id="profile-follower-count">0</strong><span>followers</span></div>
+            <div><strong id="profile-following-count">0</strong><span>following</span></div>
+          </div>
+        </section>
+        <div class="profile-tabs" role="tablist" aria-label="Profile dashboard">
+          <button class="tab active" id="profile-posts-tab" type="button" role="tab" aria-selected="true">Posts</button>
+          <button class="tab" id="profile-settings-tab" type="button" role="tab" aria-selected="false">Settings</button>
+        </div>
+        <section id="profile-posts-panel" class="profile-posts-panel" aria-label="Your posts">
+          <div id="profile-posts" class="feed-list"></div>
+        </section>
+        <section id="profile-settings-panel" class="profile-settings-panel" aria-label="Account settings" hidden>
+          <div class="settings-tabs" role="tablist" aria-label="Settings categories">
+            <button class="tab active" type="button" data-settings-tab="profile" role="tab" aria-selected="true">Profile settings</button>
+            <button class="tab" type="button" data-settings-tab="app" role="tab" aria-selected="false">App settings</button>
+            <button class="tab" type="button" data-settings-tab="security" role="tab" aria-selected="false">Security</button>
+          </div>
+          <form id="profile-settings-form" class="settings-form" data-settings-panel="profile">
+            <h3>Edit profile</h3>
+            <label>Display name<input name="name" minlength="2" maxlength="40" required></label>
+            <label>About you<textarea name="bio" maxlength="160" rows="3" placeholder="A little about you…"></textarea></label>
+            <label>Profile color<select name="color">
+              <option value="#8f78d6">Lavender</option><option value="#d79182">Terracotta</option>
+              <option value="#7199a6">Ocean</option><option value="#c49b62">Honey</option>
+              <option value="#7d9a77">Sage</option><option value="#d27d8b">Rose</option>
+            </select></label>
+            <p class="settings-message" id="profile-settings-message" role="status" hidden></p>
+            <button class="publish-button" type="submit">Save profile</button>
+          </form>
+          <form id="avatar-settings-form" class="settings-form" data-settings-panel="profile">
+            <h3>Profile picture</h3>
+            <div class="avatar-upload-row">
+              <span class="avatar avatar-upload-preview" id="avatar-upload-preview" aria-hidden="true">G</span>
+              <label>Choose a photo<input id="avatar-upload-input" name="avatar" type="file" accept="image/jpeg,image/png,image/gif,image/webp"></label>
+            </div>
+            <p class="settings-hint">JPEG, PNG, GIF, or WebP · up to 5 MB</p>
+            <p class="settings-message" id="avatar-settings-message" role="status" hidden></p>
+            <button class="publish-button" id="avatar-upload-button" type="submit">Upload profile picture</button>
+          </form>
+          <form id="app-settings-form" class="settings-form" data-settings-panel="app" hidden>
+            <h3>App settings</h3>
+            <label>Appearance<select name="theme"><option value="system">Use device setting</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+            <label class="settings-check"><input name="liveUpdates" type="checkbox"> Enable live feed updates</label>
+            <p class="settings-hint">Your preferences are saved to your account and follow you between devices.</p>
+            <p class="settings-message" id="app-settings-message" role="status" hidden></p>
+            <button class="publish-button" type="submit">Save app settings</button>
+          </form>
+          <form id="password-settings-form" class="settings-form" data-settings-panel="security" hidden>
+            <h3>Password and security</h3>
+            <label>Current password<input name="currentPassword" type="password" autocomplete="current-password" minlength="10" required></label>
+            <label>New password<input name="newPassword" type="password" autocomplete="new-password" minlength="10" maxlength="72" required></label>
+            <p class="settings-message" id="password-settings-message" role="status" hidden></p>
+            <button class="publish-button" type="submit">Update password</button>
+          </form>
+        </section>
+      </section>
+      <section id="user-profile-view" class="profile-view" aria-labelledby="user-profile-title" hidden>
+        <div class="profile-view-heading">
+          <div><span class="eyebrow">Community member</span><h2 id="user-profile-title">Profile</h2></div>
+          <button class="text-button" id="back-to-feed" type="button">Back to feed</button>
+        </div>
+        <section class="profile-summary" aria-label="Community member profile">
+          <span class="avatar profile-large-avatar" id="user-profile-avatar">G</span>
+          <div class="profile-summary-main">
+            <h3 id="user-profile-name">Loading profile…</h3>
+            <p id="user-profile-bio" class="profile-bio"></p>
+          </div>
+          <div class="profile-stats">
+            <div><strong id="user-profile-post-count">0</strong><span>posts</span></div>
+            <div><strong id="user-profile-follower-count">0</strong><span>followers</span></div>
+            <div><strong id="user-profile-following-count">0</strong><span>following</span></div>
+          </div>
+          <button class="community-follow" id="user-profile-follow" type="button" hidden>Follow</button>
+        </section>
+        <div class="feed-toolbar"><h2>Posts</h2></div>
+        <div id="user-profile-posts" class="feed-list"></div>
+      </section>
+      <section id="info-view" class="info-view" aria-labelledby="info-title" hidden>
+        <div class="profile-view-heading">
+          <div><span class="eyebrow">Gather community</span><h2 id="info-title">About Gather</h2></div>
+          <button class="text-button" id="info-back-home" type="button">Back to feed</button>
+        </div>
+        <div class="info-tabs" role="tablist" aria-label="Information pages">
+          <a class="tab" href="#about" data-info-link="about" role="tab">About</a>
+          <a class="tab" href="#guidelines" data-info-link="guidelines" role="tab">Guidelines</a>
+          <a class="tab" href="#privacy" data-info-link="privacy" role="tab">Privacy</a>
+        </div>
+        <section class="info-panel" id="about-panel" data-info-panel="about" aria-labelledby="about-heading" hidden>
+          <h3 id="about-heading">A little corner of the internet for your circle.</h3>
+          <p>Gather is a place to share everyday moments, keep up with people you care about, and join conversations at your own pace.</p>
+          <details><summary>What can I do here?</summary><p>Share posts and 24-hour stories, appreciate and reply to posts, save moments, and follow community members.</p></details>
+          <details><summary>How do I get started?</summary><p>Explore the feed, open a member’s profile from their avatar, or sign in to follow people and share your own moments.</p></details>
+          <button class="publish-button" type="button" data-info-action="home">Explore the feed</button>
+        </section>
+        <section class="info-panel" id="guidelines-panel" data-info-panel="guidelines" aria-labelledby="guidelines-heading" hidden>
+          <h3 id="guidelines-heading">Keep Gather welcoming.</h3>
+          <p>A few simple expectations help make this a good place for everyone.</p>
+          <details><summary>Be kind and constructive</summary><p>Respond to people with care. Disagreement is okay; harassment and personal attacks are not.</p></details>
+          <details><summary>Respect privacy and consent</summary><p>Only share photos, videos, and personal details you have permission to post. Respect requests to remove or not share someone’s content.</p></details>
+          <details><summary>Share responsibly</summary><p>Do not post threats, illegal content, deceptive links, or material intended to harm or expose another person.</p></details>
+          <details><summary>Help keep the community safe</summary><p>If something feels unsafe or violates these guidelines, avoid engaging with it and use the support or moderation channel provided by the person running this Gather deployment.</p></details>
+        </section>
+        <section class="info-panel" id="privacy-panel" data-info-panel="privacy" aria-labelledby="privacy-heading" hidden>
+          <h3 id="privacy-heading">Your information, clearly explained.</h3>
+          <p>Gather uses account and activity data to provide profiles, posts, follows, and saved content.</p>
+          <details><summary>What is visible to other people?</summary><p>Your display name, profile color, bio, and posts are shown on your profile. Email addresses and account settings are not included in public profiles.</p></details>
+          <details><summary>How is my account protected?</summary><p>Sign-in sessions use HTTP-only cookies, and passwords are stored as hashes. Use a unique password and keep your sign-in details private.</p></details>
+          <details><summary>How do I control my experience?</summary><p>You can update your profile, choose a theme, and manage live feed updates in your account settings.</p></details>
+          <button class="publish-button" type="button" data-info-action="settings">Open account settings</button>
+        </section>
+      </section>
+    </section>
+
+    <aside class="right-rail" aria-label="What's happening">
+      <section class="side-card">
+        <h2>In the conversation</h2>
+        <div class="trend"><span class="trend-tag">#slowmornings</span><span class="trend-info">A little time for yourself</span></div>
+        <div class="trend"><span class="trend-tag">#littlewins</span><span class="trend-info">Celebrate the small stuff</span></div>
+        <div class="trend"><span class="trend-tag">#weekendwanders</span><span class="trend-info">Find somewhere new</span></div>
+        <div class="trend"><span class="trend-tag">#madebyhand</span><span class="trend-info">Make something today</span></div>
+      </section>
+      <section class="side-card">
+        <h2>Your circle, right now</h2>
+        <div class="event"><span class="event-icon">☕</span><span><strong>Maya</strong> is sharing a slow morning</span></div>
+        <div class="event"><span class="event-icon">📷</span><span><strong>Jordan</strong> added a new story</span></div>
+        <div class="event"><span class="event-icon">🌿</span><span><strong>Sam</strong> found a new favorite place</span></div>
+      </section>
+      <section class="side-card">
+        <h2>Just so you know</h2>
+        <p class="demo-note">Your posts and conversations are saved securely and appear in your circle’s feed.</p>
+      </section>
+    </aside>
+  </main>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+  <dialog id="story-dialog" aria-label="Story viewer">
+    <div class="story-view">
+      <div class="story-view-head">
+        <button class="profile-avatar-trigger" id="story-profile-button" type="button" aria-label="View story author's profile">
+          <span class="avatar" id="story-avatar"></span>
+        </button>
+        <div><strong id="story-author"></strong><div class="post-submeta">A moment ago · Story</div></div>
+        <button class="story-close" id="close-story" type="button" aria-label="Close story">×</button>
+      </div>
+      <div class="story-view-message" id="story-message"></div>
+      <div class="story-view-media" id="story-media"></div>
+      <form class="story-compose" id="story-compose-form" hidden>
+        <textarea name="text" maxlength="180" placeholder="Share a little moment…" aria-label="Write a story"></textarea>
+        <label class="story-media-picker">▧ Add a photo or video
+          <input id="story-media-input" class="file-input" type="file" accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/webm" aria-label="Choose a photo or video for your story">
+        </label>
+        <div class="media-preview story-media-preview" id="story-media-preview" hidden></div>
+        <button class="publish-button" type="submit">Share story</button>
+      </form>
+      <div class="story-view-foot">Stories disappear after 24 hours</div>
+    </div>
+  </dialog>
+
+  <dialog id="auth-dialog" aria-labelledby="auth-title">
+    <form class="auth-panel" id="auth-form">
+      <button class="story-close auth-close" id="close-auth" type="button" aria-label="Close sign in">×</button>
+      <span class="eyebrow">Welcome to Gather</span>
+      <h2 id="auth-title">A little more connected.</h2>
+      <p class="auth-copy" id="auth-copy">Sign in to share moments with your circle.</p>
+      <label id="name-field" hidden>
+        Your name
+        <input name="name" autocomplete="name" minlength="2" maxlength="40" placeholder="How should we call you?">
+      </label>
+      <label>
+        Email address
+        <input name="email" type="email" autocomplete="email" maxlength="254" required placeholder="you@example.com">
+      </label>
+      <label>
+        Password
+        <input name="password" type="password" autocomplete="current-password" minlength="10" maxlength="72" required placeholder="At least 10 characters">
+      </label>
+      <p class="auth-error" id="auth-error" role="alert" hidden></p>
+      <button class="publish-button auth-submit" id="auth-submit" type="submit">Sign in</button>
+      <p class="auth-switch"><span id="auth-switch-label">New around here?</span> <button class="text-button" id="auth-switch" type="button">Create an account</button></p>
+      <p class="demo-credentials" id="demo-credentials" hidden>Demo account: demo@gather.local · GatherDemo2026!</p>
+    </form>
+  </dialog>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

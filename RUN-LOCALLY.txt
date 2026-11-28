@@ -1,0 +1,170 @@
+GATHER — RUN LOCALLY
+===================
+
+This guide explains how to run Gather on Windows, macOS, or Linux.
+Gather needs Node.js 22 or newer and npm. The app runs in a web browser,
+and its SQLite database is created on your computer.
+
+
+1. INSTALL NODE.JS
+------------------
+
+Download and install the current Node.js LTS release (version 22 or newer):
+
+    https://nodejs.org/
+
+The installer includes npm. After installation, open a NEW terminal and check:
+
+    node --version
+    npm --version
+
+The Node.js version must be v22 or higher. If `node` or `npm` is not found,
+close and reopen the terminal after installing Node.js.
+
+
+2. GET THE PROJECT FILES
+------------------------
+
+Use one of these methods:
+
+  A. Download or copy the complete project folder to your computer.
+
+  B. If the project is in Git, open a terminal and clone it:
+
+       git clone <repository-url>
+       cd <repository-folder>
+
+The project folder is the one containing `package.json`, `server`, and
+`public`. Open a terminal in that folder before continuing.
+
+
+3. INSTALL PROJECT PACKAGES
+---------------------------
+
+Run this once from the project folder:
+
+    npm install
+
+This downloads the app's required packages. Internet access is needed during
+installation. Keep the generated `package-lock.json`; it makes installs
+consistent.
+
+
+4. START THE APP
+----------------
+
+For regular local use, run:
+
+    npm run dev
+
+Wait until the terminal says that Gather is listening on port 3000. Keep this
+terminal open while using the app. Closing it stops the web server.
+
+To start the app without the development file watcher, use:
+
+    npm start
+
+
+5. OPEN GATHER
+--------------
+
+In your browser, visit:
+
+    http://localhost:3000
+
+Do not open `public/index.html` directly as a file. The app needs the local
+server for its API, sign-in, database, and live feed.
+
+
+6. SIGN IN OR CREATE AN ACCOUNT
+-------------------------------
+
+In development, the project creates a sample account and posts in a local
+SQLite database the first time it starts.
+
+Sample sign-in:
+
+    Email:    demo@gather.local
+    Password: GatherDemo2026!
+
+You can instead choose “Sign in” and create your own account. Posts, replies,
+likes, shares, and stories are stored in the local database. Posts and stories
+can include JPEG, PNG, GIF, or WebP images, plus MP4 or WebM videos (up to 20 MB
+per file).
+
+
+7. STOP OR RESTART THE APP
+--------------------------
+
+To stop the server, focus its terminal and press:
+
+    Ctrl+C
+
+To run it again, return to the project folder and enter:
+
+    npm run dev
+
+Then refresh http://localhost:3000 in your browser.
+
+
+OPTIONAL CHECKS
+---------------
+
+Run the automated backend and persistence tests:
+
+    npm test
+
+Check JavaScript syntax:
+
+    npm run check
+
+Check that the server is responding while it is running:
+
+    http://localhost:3000/api/health
+
+A working server displays:
+
+    {"status":"ok"}
+
+
+DATABASE AND TROUBLESHOOTING
+----------------------------
+
+The local database is stored at:
+
+    data/gather.sqlite
+
+Uploaded media files are stored in:
+
+    data/uploads
+
+Keep the `data` folder if you want to keep locally created accounts, posts, and
+uploaded media.
+Deleting that database deletes its saved app data. In development, the sample
+account and sample feed are seeded again when a new empty database is created.
+
+“Could not reach Gather” or “Check your connection”:
+  1. Check that the terminal running `npm run dev` is still open.
+  2. If not, open a terminal in the project folder and run `npm run dev`.
+  3. Visit http://localhost:3000 again.
+
+“Port 3000 is already in use”:
+  Close the other app using port 3000, or set a different port before starting.
+  In Windows PowerShell:
+
+      $env:PORT=3001
+      npm run dev
+
+  In macOS or Linux:
+
+      PORT=3001 npm run dev
+
+  Then visit http://localhost:3001.
+
+Package installation fails:
+  Check your internet connection and confirm Node.js is version 22 or newer.
+  Run `npm install` again from the folder containing `package.json`.
+
+The database is intended for local development or a single deployed app
+instance with persistent disk storage. Do not copy the same SQLite file between
+multiple app instances at the same time.
