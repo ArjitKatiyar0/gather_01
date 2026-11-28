@@ -4,4 +4,3 @@ data/
 .DS_Store
 npm-debug.log*
 coverage/
-public/js/blob-upload.bundle.js
