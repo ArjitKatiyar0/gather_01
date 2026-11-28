@@ -2,22 +2,18 @@ services:
   - type: web
     name: gather-social-feed
     runtime: node
-    plan: starter
+    plan: free
     buildCommand: npm ci
     startCommand: npm start
     healthCheckPath: /api/health
-    disk:
-      name: gather-data
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
       - key: NODE_ENV
         value: production
       - key: PORT
         value: "10000"
       - key: DATABASE_PATH
-        value: /var/data/gather.sqlite
+        value: /tmp/gather.sqlite
       - key: MEDIA_PATH
-        value: /var/data/uploads
+        value: /tmp/uploads
       - key: SEED_DEMO_DATA
         value: "false"

@@ -76,10 +76,10 @@ Sign-up and login use HTTP-only, same-site session cookies. Passwords are bcrypt
 ### Render
 
 1. Push this folder to a Git provider.
-2. In Render, create a Blueprint from the repository. `render.yaml` configures the Node service and its persistent disk.
-3. Keep `SEED_DEMO_DATA=false` for production. Render generates a service URL and stores SQLite and uploaded media under `/var/data`.
+2. In Render, create a Blueprint from the repository. `render.yaml` configures a free Node service.
+3. Keep `SEED_DEMO_DATA=false` for production. The SQLite database and uploaded media use `/tmp` and are ephemeral; they can be lost when the service restarts, spins down, or redeploys.
 
-SQLite is intended for a single application instance with a persistent disk. For a multi-instance deployment, move persistence to a shared database before scaling horizontally.
+For persistent data, use a paid Render instance with a persistent disk and set `DATABASE_PATH` and `MEDIA_PATH` to locations on that disk. SQLite is intended for a single application instance; for a multi-instance deployment, move persistence to a shared database before scaling horizontally.
 
 ### Docker
 
