@@ -44,7 +44,12 @@
       <div class="friend"><span class="avatar" style="--avatar-color:#7199a6">JL</span> Jordan Lee <span class="online-dot"></span></div>
       <div class="friend"><span class="avatar" style="--avatar-color:#c49b62">SP</span> Sam Patel</div>
       <div class="rail-divider"></div>
-      <p class="rail-footnote">A little corner of the internet for the things worth sharing.<br><br>About · Guidelines · Privacy</p>
+      <p class="rail-footnote">A little corner of the internet for the things worth sharing.</p>
+      <nav class="rail-info-links" aria-label="Gather information">
+        <a href="#about" data-info-link="about">About</a>
+        <a href="#guidelines" data-info-link="guidelines">Guidelines</a>
+        <a href="#privacy" data-info-link="privacy">Privacy</a>
+      </nav>
     </aside>
 
     <section class="feed-column" id="feed" aria-label="Social feed">
@@ -53,6 +58,51 @@
         <h1>Your daily dose of good things.</h1>
         <p>Catch up with your people and the moments they share.</p>
       </div>
+
+      <section class="feature-demo" aria-labelledby="feature-demo-title">
+        <div class="feature-demo-heading">
+          <div>
+            <span class="eyebrow">Feature spotlight</span>
+            <h2 id="feature-demo-title">DOM manipulation + state management</h2>
+          </div>
+          <span class="feature-demo-badge">Try it</span>
+        </div>
+        <p class="feature-demo-intro">Try these actions—or use the app—and watch its live state and DOM updates here. No sign-in needed.</p>
+        <div class="feature-demo-grid">
+          <div class="feature-demo-post">
+            <div class="feature-demo-author">
+              <span class="avatar" aria-hidden="true">MC</span>
+              <div><strong>Maya Chen</strong><span>Just now · Feature preview</span></div>
+            </div>
+            <p>A little sunshine makes everything feel possible ☀️</p>
+            <div class="feature-demo-actions">
+              <button class="feature-demo-action" type="button" data-demo-action="like" aria-pressed="false">♡ Appreciate <span id="demo-like-count">12</span></button>
+              <button class="feature-demo-action" type="button" data-demo-action="save" aria-pressed="false">▢ Save</button>
+            </div>
+          </div>
+          <div class="feature-demo-state">
+            <span class="feature-demo-state-label"><span class="feature-demo-live-dot"></span> Live UI state</span>
+            <pre aria-live="polite"><code id="demo-state-output">{
+  "liked": false,
+  "likes": 12,
+  "saved": false,
+  "app": {
+    "view": "home",
+    "filter": "for-you",
+    "signedIn": false,
+    "posts": 0,
+    "likedPosts": 0,
+    "savedPosts": 0,
+    "replies": 0,
+    "stories": 0,
+    "uiUpdates": 0,
+    "lastChange": null
+  }
+}</code></pre>
+            <p id="demo-update-message" aria-live="polite">Use any part of the app to see live updates…</p>
+          </div>
+        </div>
+      </section>
 
       <section class="stories-card" id="stories-card" aria-labelledby="stories-title">
         <div class="section-heading">
@@ -143,6 +193,16 @@
             <p class="settings-message" id="profile-settings-message" role="status" hidden></p>
             <button class="publish-button" type="submit">Save profile</button>
           </form>
+          <form id="avatar-settings-form" class="settings-form" data-settings-panel="profile">
+            <h3>Profile picture</h3>
+            <div class="avatar-upload-row">
+              <span class="avatar avatar-upload-preview" id="avatar-upload-preview" aria-hidden="true">G</span>
+              <label>Choose a photo<input id="avatar-upload-input" name="avatar" type="file" accept="image/jpeg,image/png,image/gif,image/webp"></label>
+            </div>
+            <p class="settings-hint">JPEG, PNG, GIF, or WebP · up to 5 MB</p>
+            <p class="settings-message" id="avatar-settings-message" role="status" hidden></p>
+            <button class="publish-button" id="avatar-upload-button" type="submit">Upload profile picture</button>
+          </form>
           <form id="app-settings-form" class="settings-form" data-settings-panel="app" hidden>
             <h3>App settings</h3>
             <label>Appearance<select name="theme"><option value="system">Use device setting</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
@@ -158,6 +218,61 @@
             <p class="settings-message" id="password-settings-message" role="status" hidden></p>
             <button class="publish-button" type="submit">Update password</button>
           </form>
+        </section>
+      </section>
+      <section id="user-profile-view" class="profile-view" aria-labelledby="user-profile-title" hidden>
+        <div class="profile-view-heading">
+          <div><span class="eyebrow">Community member</span><h2 id="user-profile-title">Profile</h2></div>
+          <button class="text-button" id="back-to-feed" type="button">Back to feed</button>
+        </div>
+        <section class="profile-summary" aria-label="Community member profile">
+          <span class="avatar profile-large-avatar" id="user-profile-avatar">G</span>
+          <div class="profile-summary-main">
+            <h3 id="user-profile-name">Loading profile…</h3>
+            <p id="user-profile-bio" class="profile-bio"></p>
+          </div>
+          <div class="profile-stats">
+            <div><strong id="user-profile-post-count">0</strong><span>posts</span></div>
+            <div><strong id="user-profile-follower-count">0</strong><span>followers</span></div>
+            <div><strong id="user-profile-following-count">0</strong><span>following</span></div>
+          </div>
+          <button class="community-follow" id="user-profile-follow" type="button" hidden>Follow</button>
+        </section>
+        <div class="feed-toolbar"><h2>Posts</h2></div>
+        <div id="user-profile-posts" class="feed-list"></div>
+      </section>
+      <section id="info-view" class="info-view" aria-labelledby="info-title" hidden>
+        <div class="profile-view-heading">
+          <div><span class="eyebrow">Gather community</span><h2 id="info-title">About Gather</h2></div>
+          <button class="text-button" id="info-back-home" type="button">Back to feed</button>
+        </div>
+        <div class="info-tabs" role="tablist" aria-label="Information pages">
+          <a class="tab" href="#about" data-info-link="about" role="tab">About</a>
+          <a class="tab" href="#guidelines" data-info-link="guidelines" role="tab">Guidelines</a>
+          <a class="tab" href="#privacy" data-info-link="privacy" role="tab">Privacy</a>
+        </div>
+        <section class="info-panel" id="about-panel" data-info-panel="about" aria-labelledby="about-heading" hidden>
+          <h3 id="about-heading">A little corner of the internet for your circle.</h3>
+          <p>Gather is a place to share everyday moments, keep up with people you care about, and join conversations at your own pace.</p>
+          <details><summary>What can I do here?</summary><p>Share posts and 24-hour stories, appreciate and reply to posts, save moments, and follow community members.</p></details>
+          <details><summary>How do I get started?</summary><p>Explore the feed, open a member’s profile from their avatar, or sign in to follow people and share your own moments.</p></details>
+          <button class="publish-button" type="button" data-info-action="home">Explore the feed</button>
+        </section>
+        <section class="info-panel" id="guidelines-panel" data-info-panel="guidelines" aria-labelledby="guidelines-heading" hidden>
+          <h3 id="guidelines-heading">Keep Gather welcoming.</h3>
+          <p>A few simple expectations help make this a good place for everyone.</p>
+          <details><summary>Be kind and constructive</summary><p>Respond to people with care. Disagreement is okay; harassment and personal attacks are not.</p></details>
+          <details><summary>Respect privacy and consent</summary><p>Only share photos, videos, and personal details you have permission to post. Respect requests to remove or not share someone’s content.</p></details>
+          <details><summary>Share responsibly</summary><p>Do not post threats, illegal content, deceptive links, or material intended to harm or expose another person.</p></details>
+          <details><summary>Help keep the community safe</summary><p>If something feels unsafe or violates these guidelines, avoid engaging with it and use the support or moderation channel provided by the person running this Gather deployment.</p></details>
+        </section>
+        <section class="info-panel" id="privacy-panel" data-info-panel="privacy" aria-labelledby="privacy-heading" hidden>
+          <h3 id="privacy-heading">Your information, clearly explained.</h3>
+          <p>Gather uses account and activity data to provide profiles, posts, follows, and saved content.</p>
+          <details><summary>What is visible to other people?</summary><p>Your display name, profile color, bio, and posts are shown on your profile. Email addresses and account settings are not included in public profiles.</p></details>
+          <details><summary>How is my account protected?</summary><p>Sign-in sessions use HTTP-only cookies, and passwords are stored as hashes. Use a unique password and keep your sign-in details private.</p></details>
+          <details><summary>How do I control my experience?</summary><p>You can update your profile, choose a theme, and manage live feed updates in your account settings.</p></details>
+          <button class="publish-button" type="button" data-info-action="settings">Open account settings</button>
         </section>
       </section>
     </section>
@@ -187,7 +302,9 @@
   <dialog id="story-dialog" aria-label="Story viewer">
     <div class="story-view">
       <div class="story-view-head">
-        <span class="avatar" id="story-avatar"></span>
+        <button class="profile-avatar-trigger" id="story-profile-button" type="button" aria-label="View story author's profile">
+          <span class="avatar" id="story-avatar"></span>
+        </button>
         <div><strong id="story-author"></strong><div class="post-submeta">A moment ago · Story</div></div>
         <button class="story-close" id="close-story" type="button" aria-label="Close story">×</button>
       </div>

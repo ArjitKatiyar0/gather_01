@@ -6,17 +6,21 @@ import { HttpError } from "./errors.js";
 
 export const MAX_MEDIA_BYTES = 20 * 1024 * 1024;
 const allowedTypes = new Set(["image/jpeg", "image/png", "image/gif", "image/webp", "video/mp4", "video/webm"]);
+const imageTypes = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
 
-export function createMediaUpload() {
+export function createMediaUpload({ imagesOnly = false, maxFileBytes = MAX_MEDIA_BYTES } = {}) {
+  const acceptedTypes = imagesOnly ? imageTypes : allowedTypes;
   return multer({
     storage: multer.memoryStorage(),
-    limits: { fileSize: MAX_MEDIA_BYTES, files: 1, fields: 1, parts: 2 },
+    limits: { fileSize: maxFileBytes, files: 1, fields: 1, parts: 2 },
     fileFilter(request, file, callback) {
-      if (!allowedTypes.has(file.mimetype)) {
+      if (!acceptedTypes.has(file.mimetype)) {
         callback(new HttpError(
           415,
           "UNSUPPORTED_MEDIA_TYPE",
-          "Choose a JPEG, PNG, GIF, or WebP image, or an MP4 or WebM video."
+          imagesOnly
+            ? "Choose a JPEG, PNG, GIF, or WebP image."
+            : "Choose a JPEG, PNG, GIF, or WebP image, or an MP4 or WebM video."
         ));
         return;
       }

@@ -107,6 +107,15 @@ test("health, authentication, and persistent feed interactions", async () => {
   assert.equal(profileDashboard.payload.user.bio, "Sharing small moments.");
   assert.equal(profileDashboard.payload.stats.posts, 0);
 
+  const publicProfile = await request(`/api/users/${registration.payload.user.id}`, { cookie });
+  assert.equal(publicProfile.response.status, 200);
+  assert.equal(publicProfile.payload.user.id, registration.payload.user.id);
+  assert.equal(publicProfile.payload.user.bio, "Sharing small moments.");
+  assert.equal("email" in publicProfile.payload.user, false);
+  assert.equal(publicProfile.payload.stats.posts, 0);
+  const missingProfile = await request("/api/users/not-a-real-user");
+  assert.equal(missingProfile.response.status, 404);
+
   const invalidTheme = await request("/api/auth/settings", {
     method: "PUT",
     cookie,
@@ -165,6 +174,7 @@ test("health, authentication, and persistent feed interactions", async () => {
   });
   assert.equal(comment.response.status, 201);
   assert.equal(comment.payload.comment.text, "A saved reply");
+  assert.equal(comment.payload.comment.userId, registration.payload.user.id);
   const commentsAfterFetch = await request("/api/posts?filter=following", { cookie });
   assert.ok(commentsAfterFetch.payload.posts.find(post => post.id === postId).comments
     .some(reply => reply.text === "A saved reply"));
@@ -196,8 +206,15 @@ test("health, authentication, and persistent feed interactions", async () => {
   const communities = await request("/api/communities", { cookie });
   assert.equal(communities.response.status, 200);
   assert.ok(communities.payload.communities.some(person => person.id === "community-user"));
+  const communityProfile = await request("/api/users/community-user", { cookie });
+  assert.equal(communityProfile.response.status, 200);
+  assert.equal(communityProfile.payload.user.following, false);
+  assert.equal(communityProfile.payload.stats.followers, 0);
   const follow = await request("/api/users/community-user/follow", { method: "POST", cookie });
   assert.deepEqual(follow.payload, { following: true });
+  const followedProfile = await request("/api/users/community-user", { cookie });
+  assert.equal(followedProfile.payload.user.following, true);
+  assert.equal(followedProfile.payload.stats.followers, 1);
   assert.ok((await request("/api/communities", { cookie })).payload.communities
     .find(person => person.id === "community-user").following);
   const unfollow = await request("/api/users/community-user/follow", { method: "POST", cookie });
@@ -319,12 +336,14 @@ test("existing SQLite databases receive media columns without data loss", () => 
     assert.ok(storyColumns.includes("media_url"));
     assert.ok(storyColumns.includes("media_type"));
     assert.ok(userColumns.includes("bio"));
+    assert.ok(userColumns.includes("avatar_url"));
     assert.ok(userColumns.includes("theme"));
     assert.ok(userColumns.includes("live_updates"));
-    const legacyUser = migrated.prepare("SELECT display_name, bio, theme, live_updates FROM users WHERE id = ?")
+    const legacyUser = migrated.prepare("SELECT display_name, bio, avatar_url, theme, live_updates FROM users WHERE id = ?")
       .get("legacy-user");
     assert.equal(legacyUser.display_name, "Legacy User");
     assert.equal(legacyUser.bio, "");
+    assert.equal(legacyUser.avatar_url, null);
     assert.equal(legacyUser.theme, "system");
     assert.equal(legacyUser.live_updates, 1);
   } finally {
@@ -365,6 +384,21 @@ test("authenticated posts and stories accept validated image uploads", async () 
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/rXcAAAAASUVORK5CYII=",
     "base64"
   );
+  const avatarBody = new FormData();
+  avatarBody.set("avatar", new Blob([png], { type: "image/png" }), "profile.png");
+  const avatar = await request("/api/auth/profile/avatar", {
+    method: "PUT",
+    cookie: login.setCookie,
+    body: avatarBody
+  });
+  assert.equal(avatar.response.status, 200);
+  assert.match(avatar.payload.user.avatarUrl, /^\/uploads\/[a-f0-9-]+\.png$/);
+
+  const ownProfile = await request("/api/profile", { cookie: login.setCookie });
+  assert.equal(ownProfile.payload.user.avatarUrl, avatar.payload.user.avatarUrl);
+  const publicProfile = await request(`/api/users/${encodeURIComponent(avatar.payload.user.id)}`);
+  assert.equal(publicProfile.payload.user.avatarUrl, avatar.payload.user.avatarUrl);
+
   const postBody = new FormData();
   postBody.set("text", "Photo from my camera roll");
   postBody.set("media", new Blob([png], { type: "image/png" }), "camera.png");
@@ -377,6 +411,14 @@ test("authenticated posts and stories accept validated image uploads", async () 
   assert.equal(post.payload.post.text, "Photo from my camera roll");
   assert.equal(post.payload.post.mediaType, "image/png");
   assert.match(post.payload.post.mediaUrl, /^\/uploads\/[a-f0-9-]+\.png$/);
+  assert.equal(post.payload.post.author.avatarUrl, avatar.payload.user.avatarUrl);
+  const comment = await request(`/api/posts/${encodeURIComponent(post.payload.post.id)}/comments`, {
+    method: "POST",
+    cookie: login.setCookie,
+    body: { text: "Looking good!" }
+  });
+  assert.equal(comment.response.status, 201);
+  assert.equal(comment.payload.comment.avatarUrl, avatar.payload.user.avatarUrl);
 
   const mediaResponse = await fetch(`${baseUrl}${post.payload.post.mediaUrl}`);
   assert.equal(mediaResponse.status, 200);
@@ -393,9 +435,11 @@ test("authenticated posts and stories accept validated image uploads", async () 
   });
   assert.equal(story.response.status, 201);
   assert.equal(story.payload.story.mediaType, "image/png");
+  assert.equal(story.payload.story.user.avatarUrl, avatar.payload.user.avatarUrl);
   const stories = await request("/api/stories");
   assert.ok(stories.payload.stories.some(item => item.id === story.payload.story.id
-    && item.mediaUrl === story.payload.story.mediaUrl));
+    && item.mediaUrl === story.payload.story.mediaUrl
+    && item.user.avatarUrl === avatar.payload.user.avatarUrl));
 
   const invalidBody = new FormData();
   invalidBody.set("text", "Spoofed image");
@@ -416,6 +460,35 @@ test("authenticated posts and stories accept validated image uploads", async () 
     body: unsupportedBody
   });
   assert.equal(unsupported.response.status, 415);
+
+  const unsupportedAvatarBody = new FormData();
+  unsupportedAvatarBody.set("avatar", new Blob(["document"], { type: "text/plain" }), "notes.txt");
+  const unsupportedAvatar = await request("/api/auth/profile/avatar", {
+    method: "PUT",
+    cookie: login.setCookie,
+    body: unsupportedAvatarBody
+  });
+  assert.equal(unsupportedAvatar.response.status, 415);
+
+  const invalidAvatarBody = new FormData();
+  invalidAvatarBody.set("avatar", new Blob(["not an image"], { type: "image/png" }), "spoof.png");
+  const invalidAvatar = await request("/api/auth/profile/avatar", {
+    method: "PUT",
+    cookie: login.setCookie,
+    body: invalidAvatarBody
+  });
+  assert.equal(invalidAvatar.response.status, 415);
+  assert.equal(invalidAvatar.payload.error.code, "INVALID_MEDIA");
+
+  const oversizedAvatarBody = new FormData();
+  oversizedAvatarBody.set("avatar", new Blob([Buffer.alloc(5 * 1024 * 1024 + 1)], { type: "image/png" }), "large.png");
+  const oversizedAvatar = await request("/api/auth/profile/avatar", {
+    method: "PUT",
+    cookie: login.setCookie,
+    body: oversizedAvatarBody
+  });
+  assert.equal(oversizedAvatar.response.status, 413);
+  assert.match(oversizedAvatar.payload.error.message, /5 MB/);
 });
 
 test("production sessions use secure cookies and production headers", async () => {

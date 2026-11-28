@@ -50,6 +50,7 @@ export function openDatabase(filename, { seed = false } = {}) {
       email TEXT NOT NULL UNIQUE COLLATE NOCASE,
       password_hash TEXT NOT NULL,
       avatar_color TEXT NOT NULL,
+      avatar_url TEXT,
       bio TEXT NOT NULL DEFAULT '',
       theme TEXT NOT NULL DEFAULT 'system',
       live_updates INTEGER NOT NULL DEFAULT 1,
@@ -122,6 +123,7 @@ export function openDatabase(filename, { seed = false } = {}) {
   addColumnIfMissing(db, "stories", "media_url", "TEXT");
   addColumnIfMissing(db, "stories", "media_type", "TEXT");
   addColumnIfMissing(db, "users", "bio", "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(db, "users", "avatar_url", "TEXT");
   addColumnIfMissing(db, "users", "theme", "TEXT NOT NULL DEFAULT 'system'");
   addColumnIfMissing(db, "users", "live_updates", "INTEGER NOT NULL DEFAULT 1");
 

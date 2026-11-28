@@ -1,11 +1,26 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { unlink } from "node:fs/promises";
+import path from "node:path";
 import { Router } from "express";
 import bcrypt from "bcryptjs";
 import { requireAuth } from "../auth-middleware.js";
 import { HttpError } from "../errors.js";
+import { createMediaUpload, persistMedia } from "../media.js";
 
 const SESSION_DAYS = 14;
 const COOKIE_NAME = "gather_session";
+const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
+const avatarUpload = createMediaUpload({ imagesOnly: true, maxFileBytes: MAX_AVATAR_BYTES });
+
+function parseAvatarUpload(request, response, next) {
+  avatarUpload.single("avatar")(request, response, error => {
+    if (error?.code === "LIMIT_FILE_SIZE") {
+      next(new HttpError(413, "MEDIA_TOO_LARGE", "Profile pictures must be 5 MB or smaller."));
+      return;
+    }
+    next(error);
+  });
+}
 
 function publicUser(user) {
   const initials = user.display_name
@@ -21,6 +36,7 @@ function publicUser(user) {
     email: user.email,
     initials,
     color: user.avatar_color,
+    avatarUrl: user.avatar_url ?? null,
     bio: user.bio ?? "",
     theme: user.theme ?? "system",
     liveUpdates: Boolean(user.live_updates ?? 1)
@@ -112,6 +128,33 @@ export function createAuthRouter(db, { secureCookie }) {
     }
     db.prepare("UPDATE users SET display_name = ?, bio = ?, avatar_color = ? WHERE id = ?")
       .run(name, bio, color, request.user.id);
+    const user = db.prepare("SELECT * FROM users WHERE id = ?").get(request.user.id);
+    response.json({ user: publicUser(user) });
+  });
+
+  router.put("/profile/avatar", requireAuth, parseAvatarUpload, async (request, response) => {
+    if (!request.file) {
+      throw new HttpError(400, "INVALID_INPUT", "Choose a profile picture to upload.");
+    }
+
+    const media = await persistMedia(request.file, request.app.locals.mediaDirectory);
+    try {
+      db.prepare("UPDATE users SET avatar_url = ? WHERE id = ?").run(media.url, request.user.id);
+    } catch (error) {
+      await unlink(media.storagePath);
+      throw error;
+    }
+
+    const previousAvatar = /^\/uploads\/([a-f0-9-]{36}\.(?:jpg|png|gif|webp))$/i
+      .exec(request.user.avatar_url ?? "")?.[1];
+    if (previousAvatar) {
+      try {
+        await unlink(path.join(request.app.locals.mediaDirectory, previousAvatar));
+      } catch (error) {
+        if (error.code !== "ENOENT") console.error("Could not remove the previous profile picture.", error);
+      }
+    }
+
     const user = db.prepare("SELECT * FROM users WHERE id = ?").get(request.user.id);
     response.json({ user: publicUser(user) });
   });

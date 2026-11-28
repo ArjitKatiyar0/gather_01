@@ -96,7 +96,7 @@ export function createApp({
 
   api.use("/auth/register", authLimiter);
   api.use("/auth/login", authLimiter);
-  api.use(["/auth/profile", "/auth/settings", "/auth/password"], writeLimiter);
+  api.use(["/auth/profile", "/auth/profile/avatar", "/auth/settings", "/auth/password"], writeLimiter);
   api.use("/auth", createAuthRouter(db, { secureCookie: production }));
   api.use(["/posts", "/stories"], (request, response, next) => {
     if (request.method === "GET" || request.method === "HEAD" || request.method === "OPTIONS") {

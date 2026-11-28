@@ -26,7 +26,7 @@ function getPost(db, postId, viewerId) {
   const post = db.prepare(`
     SELECT
       posts.id, posts.body, posts.art, posts.caption, posts.media_url, posts.media_type, posts.created_at,
-      users.id AS author_id, users.display_name, users.email, users.avatar_color,
+      users.id AS author_id, users.display_name, users.email, users.avatar_color, users.avatar_url,
       (SELECT COUNT(*) FROM likes WHERE likes.post_id = posts.id) AS like_count,
       (SELECT COUNT(*) FROM comments WHERE comments.post_id = posts.id) AS comment_count,
       (SELECT COUNT(*) FROM shares WHERE shares.post_id = posts.id) AS share_count,
@@ -41,8 +41,8 @@ function getPost(db, postId, viewerId) {
   if (!post) return null;
 
   const comments = db.prepare(`
-    SELECT comments.id, comments.body, comments.created_at,
-      users.display_name, users.avatar_color
+    SELECT comments.id, comments.body, comments.created_at, users.id AS user_id,
+      users.display_name, users.avatar_color, users.avatar_url
     FROM comments
     JOIN users ON users.id = comments.user_id
     WHERE comments.post_id = ?
@@ -50,8 +50,10 @@ function getPost(db, postId, viewerId) {
     LIMIT 50
   `).all(postId).map(comment => ({
     id: comment.id,
+    userId: comment.user_id,
     name: comment.display_name,
     color: comment.avatar_color,
+    avatarUrl: comment.avatar_url,
     text: comment.body,
     createdAt: comment.created_at
   }));
@@ -62,6 +64,7 @@ function getPost(db, postId, viewerId) {
       id: post.author_id,
       name: post.display_name,
       color: post.avatar_color,
+      avatarUrl: post.avatar_url,
       initials: post.display_name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase()
     },
     text: post.body,
@@ -84,9 +87,51 @@ export function createFeedRouter(db, events) {
   const router = Router();
   const upload = createMediaUpload();
 
+  router.get("/users/:userId", (request, response, next) => {
+    const user = db.prepare(`
+      SELECT id, display_name, avatar_color, avatar_url, bio
+      FROM users
+      WHERE id = ?
+    `).get(request.params.userId);
+    if (!user) {
+      next(new HttpError(404, "USER_NOT_FOUND", "That person could not be found."));
+      return;
+    }
+
+    const viewerId = request.user?.id ?? "";
+    const stats = db.prepare(`
+      SELECT
+        (SELECT COUNT(*) FROM posts WHERE user_id = ?) AS posts,
+        (SELECT COUNT(*) FROM follows WHERE followed_id = ?) AS followers,
+        (SELECT COUNT(*) FROM follows WHERE follower_id = ?) AS following,
+        EXISTS (
+          SELECT 1 FROM follows WHERE follower_id = ? AND followed_id = ?
+        ) AS is_following
+    `).get(user.id, user.id, user.id, viewerId, user.id);
+    const posts = db.prepare("SELECT id FROM posts WHERE user_id = ? ORDER BY created_at DESC LIMIT ?")
+      .all(user.id, MAX_POSTS);
+    response.json({
+      user: {
+        id: user.id,
+        name: user.display_name,
+        color: user.avatar_color,
+        avatarUrl: user.avatar_url ?? null,
+        bio: user.bio ?? "",
+        initials: user.display_name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase(),
+        following: Boolean(stats.is_following)
+      },
+      stats: {
+        posts: Number(stats.posts),
+        followers: Number(stats.followers),
+        following: Number(stats.following)
+      },
+      posts: posts.map(post => getPost(db, post.id, viewerId))
+    });
+  });
+
   router.get("/communities", requireAuth, (request, response) => {
     const communities = db.prepare(`
-      SELECT users.id, users.display_name, users.avatar_color,
+      SELECT users.id, users.display_name, users.avatar_color, users.avatar_url,
         EXISTS (
           SELECT 1 FROM follows
           WHERE follows.follower_id = ? AND follows.followed_id = users.id
@@ -99,6 +144,7 @@ export function createFeedRouter(db, events) {
       id: user.id,
       name: user.display_name,
       color: user.avatar_color,
+      avatarUrl: user.avatar_url,
       initials: user.display_name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase(),
       following: Boolean(user.following),
       followers: Number(user.follower_count)
@@ -134,6 +180,7 @@ export function createFeedRouter(db, events) {
         name: request.user.display_name,
         email: request.user.email,
         color: request.user.avatar_color,
+        avatarUrl: request.user.avatar_url ?? null,
         bio: request.user.bio ?? "",
         theme: request.user.theme ?? "system",
         liveUpdates: Boolean(request.user.live_updates ?? 1),
@@ -316,7 +363,7 @@ export function createFeedRouter(db, events) {
     const stories = db.prepare(`
       SELECT stories.id, stories.body, stories.media_url, stories.media_type,
         stories.created_at, stories.expires_at,
-        users.id AS user_id, users.display_name, users.avatar_color
+        users.id AS user_id, users.display_name, users.avatar_color, users.avatar_url
       FROM stories
       JOIN users ON users.id = stories.user_id
       WHERE stories.expires_at > ?
@@ -331,9 +378,11 @@ export function createFeedRouter(db, events) {
           id: story.user_id,
           display_name: story.display_name,
           email: "",
-          avatar_color: story.avatar_color
+          avatar_color: story.avatar_color,
+          avatar_url: story.avatar_url
         }).initials,
-        color: story.avatar_color
+        color: story.avatar_color,
+        avatarUrl: story.avatar_url
       },
       text: story.body,
       mediaUrl: story.media_url,

@@ -3,7 +3,7 @@ import { HttpError } from "./errors.js";
 
 export function createAuthMiddleware(db) {
   const findSession = db.prepare(`
-    SELECT users.id, users.display_name, users.email, users.avatar_color,
+    SELECT users.id, users.display_name, users.email, users.avatar_color, users.avatar_url,
       users.bio, users.theme, users.live_updates
     FROM sessions
     JOIN users ON users.id = sessions.user_id

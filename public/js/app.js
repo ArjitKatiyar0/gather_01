@@ -22,7 +22,12 @@ const postMediaPreview = document.querySelector("#post-media-preview");
 const storyMediaInput = document.querySelector("#story-media-input");
 const storyMediaPreview = document.querySelector("#story-media-preview");
 const storyForm = document.querySelector("#story-compose-form");
+const avatarUploadInput = document.querySelector("#avatar-upload-input");
+const avatarUploadPreview = document.querySelector("#avatar-upload-preview");
+const featureDemo = document.querySelector(".feature-demo");
 const maxMediaBytes = 20 * 1024 * 1024;
+const maxAvatarBytes = 5 * 1024 * 1024;
+const allowedAvatarTypes = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
 
 const state = {
   user: null,
@@ -31,6 +36,13 @@ const state = {
   filter: "for-you",
   activeView: "home",
   profilePosts: [],
+  communities: [],
+  publicProfile: null,
+  publicProfileRequest: 0,
+  viewedProfileId: null,
+  communitiesLoaded: false,
+  pendingPostActions: new Set(),
+  pendingView: null,
   profileTab: "posts",
   settingsTab: "profile",
   search: "",
@@ -38,7 +50,15 @@ const state = {
   authMode: "login",
   demoAccountAvailable: false,
   story: null,
-  loading: false
+  loading: false,
+  featureDemo: {
+    liked: false,
+    likes: 12,
+    saved: false,
+    updates: 0,
+    appUpdates: 0,
+    lastAppUpdate: ""
+  }
 };
 
 let eventSource;
@@ -86,6 +106,32 @@ function updateMediaPreview(input, preview, includeRemoveButton = false) {
   preview.hidden = false;
 }
 
+function updateAvatarPreview() {
+  const previousUrl = previewUrls.get(avatarUploadInput);
+  if (previousUrl) URL.revokeObjectURL(previousUrl);
+  const file = avatarUploadInput.files?.[0];
+  if (!file) {
+    setAvatarContent(avatarUploadPreview, state.user || { initials: "G", color: "#8f78d6" });
+    return;
+  }
+  const message = document.querySelector("#avatar-settings-message");
+  if (!allowedAvatarTypes.has(file.type) || file.size > maxAvatarBytes) {
+    avatarUploadInput.value = "";
+    setAvatarContent(avatarUploadPreview, state.user || { initials: "G", color: "#8f78d6" });
+    message.textContent = file.size > maxAvatarBytes
+      ? "Profile pictures must be 5 MB or smaller."
+      : "Choose a JPEG, PNG, GIF, or WebP image.";
+    message.classList.add("error");
+    message.hidden = false;
+    return;
+  }
+  message.hidden = true;
+  message.classList.remove("error");
+  const url = URL.createObjectURL(file);
+  previewUrls.set(avatarUploadInput, url);
+  setAvatarContent(avatarUploadPreview, { ...state.user, avatarUrl: url });
+}
+
 function mediaFormData(text, file) {
   const formData = new FormData();
   if (text.trim()) formData.set("text", text.trim());
@@ -93,13 +139,76 @@ function mediaFormData(text, file) {
   return formData;
 }
 
+function setAvatarContent(avatar, person) {
+  avatar.style.setProperty("--avatar-color", person.color || "#8f78d6");
+  if (person.avatarUrl) {
+    const image = document.createElement("img");
+    image.src = person.avatarUrl;
+    image.alt = "";
+    image.addEventListener("error", () => {
+      if (image.parentElement === avatar) {
+        avatar.textContent = person.initials || initials(person.name || "G");
+      }
+    }, { once: true });
+    avatar.replaceChildren(image);
+  } else {
+    avatar.textContent = person.initials || initials(person.name || "G");
+  }
+}
+
 function makeAvatar(person, size = "") {
   const avatar = document.createElement("span");
   avatar.className = `avatar${size ? ` ${size}` : ""}`;
-  avatar.style.setProperty("--avatar-color", person.color || "#8f78d6");
-  avatar.textContent = person.initials || initials(person.name || "G");
+  setAvatarContent(avatar, person);
   avatar.setAttribute("aria-hidden", "true");
   return avatar;
+}
+
+function updateAvatarReferences(user) {
+  const updatePerson = person => person?.id === user.id
+    ? { ...person, name: user.name, initials: user.initials, color: user.color, avatarUrl: user.avatarUrl }
+    : person;
+  const updatePost = post => ({
+    ...post,
+    author: updatePerson(post.author),
+    comments: post.comments.map(comment => comment.userId === user.id
+      ? { ...comment, name: user.name, color: user.color, avatarUrl: user.avatarUrl }
+      : comment)
+  });
+
+  state.posts = state.posts.map(updatePost);
+  state.profilePosts = state.profilePosts.map(updatePost);
+  state.stories = state.stories.map(story => ({ ...story, user: updatePerson(story.user) }));
+  state.communities = state.communities.map(updatePerson);
+  if (state.publicProfile) {
+    state.publicProfile = {
+      ...state.publicProfile,
+      user: updatePerson(state.publicProfile.user),
+      posts: state.publicProfile.posts.map(updatePost)
+    };
+  }
+  if (state.story?.user) state.story = { ...state.story, user: updatePerson(state.story.user) };
+
+  setAvatarContent(document.querySelector("#profile-avatar"), user);
+  renderHeader();
+  renderComposer();
+  renderStories();
+  renderFeed();
+  renderProfilePosts();
+  if (state.communitiesLoaded) renderCommunities(state.communities);
+  if (state.publicProfile) renderPublicProfile();
+  if (state.story?.user?.id === user.id) setAvatarContent(document.querySelector("#story-avatar"), user);
+}
+
+function makeProfileAvatarButton(person) {
+  if (!person.id) return makeAvatar(person);
+  const button = document.createElement("button");
+  button.className = "profile-avatar-trigger";
+  button.type = "button";
+  button.dataset.profileUserId = person.id;
+  button.setAttribute("aria-label", `View ${person.name}'s profile`);
+  button.append(makeAvatar(person));
+  return button;
 }
 
 function showToast(message) {
@@ -138,8 +247,7 @@ function renderHeader() {
   const avatar = document.querySelector("#header-avatar");
   const name = document.querySelector("#header-name");
   const menu = document.querySelector("#profile-menu");
-  avatar.textContent = state.user?.initials ?? "G";
-  avatar.style.setProperty("--avatar-color", state.user?.color ?? "#8f78d6");
+  setAvatarContent(avatar, state.user || { initials: "G", color: "#8f78d6" });
   name.textContent = state.user?.name ?? "Account";
   toggle.setAttribute("aria-label", state.user ? `Account menu for ${state.user.name}` : "Sign in or create an account");
   menu.replaceChildren();
@@ -266,8 +374,11 @@ function openStory(story) {
   state.story = story;
   const isNewStory = !story;
   const user = story?.user ?? state.user;
-  document.querySelector("#story-avatar").textContent = user?.initials ?? "G";
-  document.querySelector("#story-avatar").style.setProperty("--avatar-color", user?.color ?? "#8f78d6");
+  setAvatarContent(document.querySelector("#story-avatar"), user || { initials: "G", color: "#8f78d6" });
+  const storyProfileButton = document.querySelector("#story-profile-button");
+  storyProfileButton.hidden = !user?.id;
+  if (user?.id) storyProfileButton.dataset.profileUserId = user.id;
+  storyProfileButton.setAttribute("aria-label", `View ${user?.name ?? "user"}'s profile`);
   document.querySelector("#story-author").textContent = isNewStory ? "Your story" : story.user.name;
   document.querySelector("#story-message").textContent = story?.text ?? "";
   document.querySelector("#story-message").hidden = isNewStory;
@@ -295,7 +406,13 @@ function openStory(story) {
 function createComment(comment) {
   const row = document.createElement("div");
   row.className = "comment";
-  row.append(makeAvatar({ initials: initials(comment.name), color: comment.color }));
+  row.append(makeProfileAvatarButton({
+    id: comment.userId,
+    name: comment.name,
+    initials: initials(comment.name),
+    color: comment.color,
+    avatarUrl: comment.avatarUrl
+  }));
   const bubble = document.createElement("div");
   bubble.className = "comment-bubble";
   const author = document.createElement("strong");
@@ -314,7 +431,7 @@ function createPostCard(post) {
 
   const head = document.createElement("div");
   head.className = "post-head";
-  head.append(makeAvatar(post.author));
+  head.append(makeProfileAvatarButton(post.author));
   const meta = document.createElement("div");
   meta.className = "post-meta";
   const author = document.createElement("div");
@@ -380,6 +497,7 @@ function createPostCard(post) {
   likeButton.dataset.action = "like";
   likeButton.setAttribute("aria-pressed", String(post.liked));
   likeButton.textContent = `${post.liked ? "♥" : "♡"} Appreciate`;
+  likeButton.disabled = state.pendingPostActions?.has(`${post.id}:like`) ?? false;
   const commentButton = document.createElement("button");
   commentButton.className = "action-button";
   commentButton.type = "button";
@@ -396,6 +514,8 @@ function createPostCard(post) {
   saveButton.dataset.action = "save";
   saveButton.setAttribute("aria-pressed", String(post.saved));
   saveButton.textContent = post.saved ? "▣ Saved" : "▢ Save";
+  saveButton.disabled = state.pendingPostActions?.has(`${post.id}:save`) ?? false;
+  shareButton.disabled = state.pendingPostActions?.has(`${post.id}:share`) ?? false;
   actions.append(likeButton, commentButton, shareButton, saveButton);
 
   const comments = document.createElement("div");
@@ -417,7 +537,55 @@ function createPostCard(post) {
   commentForm.append(commentInput, sendButton);
   comments.append(commentForm);
   card.append(stats, actions, comments);
+  card.dataset.renderKey = JSON.stringify([post, Boolean(state.user)]);
   return card;
+}
+
+function renderPostList(list, posts, emptyMessage) {
+  const activeElement = document.activeElement;
+  const focusedCard = list.contains(activeElement) ? activeElement.closest(".feed-card") : null;
+  const focusPostId = focusedCard?.dataset.postId;
+  const focusSelector = activeElement?.dataset.action
+    ? `button[data-action="${activeElement.dataset.action}"]`
+    : activeElement?.matches(".comment-form input") ? ".comment-form input" : null;
+  const existing = new Map(Array.from(list.querySelectorAll(".feed-card"))
+    .map(card => [card.dataset.postId, card]));
+
+  if (!posts.length) {
+    const message = list.querySelector(".empty-state");
+    if (message?.textContent === emptyMessage) return;
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    empty.textContent = emptyMessage;
+    list.replaceChildren(empty);
+    return;
+  }
+
+  const empty = list.querySelector(".empty-state");
+  if (empty) empty.remove();
+  const retained = new Set();
+  posts.forEach((post, index) => {
+    let card = existing.get(post.id);
+    const renderKey = JSON.stringify([post, Boolean(state.user)]);
+    if (!card || card.dataset.renderKey !== renderKey) {
+      const replacement = createPostCard(post);
+      if (card) {
+        replacement.classList.add("post-card-updated");
+        card.replaceWith(replacement);
+      }
+      card = replacement;
+    }
+    retained.add(post.id);
+    const currentChild = list.children[index];
+    if (currentChild !== card) list.insertBefore(card, currentChild ?? null);
+  });
+  existing.forEach((card, postId) => {
+    if (!retained.has(postId)) card.remove();
+  });
+  if (focusPostId && focusSelector) {
+    list.querySelector(`[data-post-id="${CSS.escape(focusPostId)}"] ${focusSelector}`)
+      ?.focus({ preventScroll: true });
+  }
 }
 
 function renderFeed() {
@@ -428,35 +596,87 @@ function renderFeed() {
     const matchesSearch = !search || `${post.author.name} ${post.text}`.toLocaleLowerCase().includes(search);
     return matchesCircle && matchesSearch;
   });
-  const fragment = document.createDocumentFragment();
-  if (shown.length === 0) {
-    const empty = document.createElement("div");
-    empty.className = "empty-state";
-    empty.textContent = state.loading
-      ? "Loading moments…"
-      : state.activeView === "saved" ? "Saved posts will show up here."
-        : search ? "No moments match your search yet." : "No new moments here just yet.";
-    fragment.append(empty);
-  } else {
-    shown.forEach(post => fragment.append(createPostCard(post)));
-  }
-  feedList.replaceChildren(fragment);
+  const emptyMessage = state.loading
+    ? "Loading moments…"
+    : state.activeView === "saved" ? "Saved posts will show up here."
+      : search ? "No moments match your search yet." : "No new moments here just yet.";
+  renderPostList(feedList, shown, emptyMessage);
   renderProfilePosts();
+}
+
+function updateRenderedPost(post, focusSelector = null, focusList = null) {
+  const activeElement = document.activeElement;
+  const activeAction = activeElement?.closest(".feed-card")?.dataset.postId === post.id
+    ? activeElement.dataset.action
+    : null;
+  const targetList = focusList || activeElement?.closest(".feed-list");
+  const selector = focusSelector || (activeAction ? `button[data-action="${activeAction}"]` : null);
+  let targetToFocus = null;
+  for (const list of [
+    feedList,
+    document.querySelector("#profile-posts"),
+    document.querySelector("#user-profile-posts")
+  ]) {
+    const card = Array.from(list.querySelectorAll(".feed-card"))
+      .find(item => item.dataset.postId === post.id);
+    if (!card) continue;
+    const replacement = createPostCard(post);
+    replacement.classList.add("post-card-updated");
+    card.replaceWith(replacement);
+    if (selector && list === targetList) targetToFocus = replacement.querySelector(selector);
+  }
+  targetToFocus?.focus({ preventScroll: true });
+}
+
+function renderFeatureDemo() {
+  const { liked, likes, saved, updates, appUpdates, lastAppUpdate } = state.featureDemo;
+  const likeButton = featureDemo.querySelector('[data-demo-action="like"]');
+  const saveButton = featureDemo.querySelector('[data-demo-action="save"]');
+  likeButton.setAttribute("aria-pressed", String(liked));
+  likeButton.classList.toggle("active", liked);
+  likeButton.firstChild.textContent = liked ? "♥ Appreciate " : "♡ Appreciate ";
+  document.querySelector("#demo-like-count").textContent = String(likes);
+  saveButton.setAttribute("aria-pressed", String(saved));
+  saveButton.classList.toggle("active", saved);
+  saveButton.textContent = saved ? "▣ Saved" : "▢ Save";
+  document.querySelector("#demo-state-output").textContent = JSON.stringify({
+    liked,
+    likes,
+    saved,
+    app: {
+      view: state.activeView,
+      filter: state.filter,
+      signedIn: Boolean(state.user),
+      posts: state.posts.length,
+      likedPosts: state.posts.filter(post => post.liked).length,
+      savedPosts: state.posts.filter(post => post.saved).length,
+      replies: state.posts.reduce((total, post) => total + post.comments.length, 0),
+      stories: state.stories.length,
+      uiUpdates: appUpdates,
+      lastChange: lastAppUpdate || null
+    }
+  }, null, 2);
+  document.querySelector("#demo-update-message").textContent = lastAppUpdate
+    ? `App DOM updated · ${lastAppUpdate} · ${appUpdates} live ${appUpdates === 1 ? "update" : "updates"}`
+    : updates
+      ? `Preview updated · ${updates} ${updates === 1 ? "interaction" : "interactions"}`
+      : "Use any part of the app to see live updates…";
+}
+
+function recordFeatureApplicationUpdate(target) {
+  const element = target instanceof Element ? target : target?.parentElement;
+  if (!element || featureDemo.contains(element)) return;
+  const region = element.closest("[id]");
+  const source = region?.id.replace(/-/g, " ") || element.tagName.toLocaleLowerCase();
+  state.featureDemo.appUpdates += 1;
+  state.featureDemo.lastAppUpdate = source;
+  renderFeatureDemo();
 }
 
 function renderProfilePosts() {
   const list = document.querySelector("#profile-posts");
   if (!list) return;
-  const fragment = document.createDocumentFragment();
-  if (!state.profilePosts.length) {
-    const empty = document.createElement("div");
-    empty.className = "empty-state";
-    empty.textContent = "Your posts will appear here when you share your first moment.";
-    fragment.append(empty);
-  } else {
-    state.profilePosts.forEach(post => fragment.append(createPostCard(post)));
-  }
-  list.replaceChildren(fragment);
+  renderPostList(list, state.profilePosts, "Your posts will appear here when you share your first moment.");
 }
 
 async function loadFeed() {
@@ -496,6 +716,8 @@ async function loadSavedPosts() {
 }
 
 function renderCommunities(communities) {
+  state.communities = communities;
+  state.communitiesLoaded = true;
   const list = document.querySelector("#communities-list");
   const fragment = document.createDocumentFragment();
   if (!communities.length) {
@@ -507,7 +729,7 @@ function renderCommunities(communities) {
   communities.forEach(person => {
     const card = document.createElement("article");
     card.className = "community-card";
-    card.append(makeAvatar(person));
+    card.append(makeProfileAvatarButton(person));
     const details = document.createElement("div");
     details.className = "community-details";
     const name = document.createElement("strong");
@@ -527,12 +749,24 @@ function renderCommunities(communities) {
   list.replaceChildren(fragment);
 }
 
+function updateCommunityCard(card, person, pending = false) {
+  const button = card.querySelector("button[data-user-id]");
+  const followers = card.querySelector(".community-details span");
+  button.className = person.following ? "community-follow following" : "community-follow";
+  button.textContent = person.following ? "Following" : "Follow";
+  button.setAttribute("aria-pressed", String(person.following));
+  button.disabled = pending;
+  followers.textContent = `${person.followers} ${person.followers === 1 ? "follower" : "followers"}`;
+}
+
 async function loadCommunities() {
   const list = document.querySelector("#communities-list");
-  list.replaceChildren(Object.assign(document.createElement("div"), {
-    className: "empty-state",
-    textContent: "Loading your community…"
-  }));
+  if (!state.communitiesLoaded) {
+    list.replaceChildren(Object.assign(document.createElement("div"), {
+      className: "empty-state",
+      textContent: "Loading your community…"
+    }));
+  }
   try {
     const result = await api("/communities");
     renderCommunities(result.communities);
@@ -540,6 +774,67 @@ async function loadCommunities() {
     list.replaceChildren();
     if (error instanceof ApiError && error.status === 401) openAuth();
     else showToast(error.message);
+  }
+}
+
+function renderPublicProfile() {
+  const profile = state.publicProfile;
+  if (!profile) return;
+  const { user, stats, posts } = profile;
+  document.querySelector("#user-profile-title").textContent = user.name;
+  setAvatarContent(document.querySelector("#user-profile-avatar"), user);
+  document.querySelector("#user-profile-name").textContent = user.name;
+  document.querySelector("#user-profile-bio").textContent = user.bio || "This person hasn't added an about section yet.";
+  document.querySelector("#user-profile-post-count").textContent = stats.posts;
+  document.querySelector("#user-profile-follower-count").textContent = stats.followers;
+  document.querySelector("#user-profile-following-count").textContent = stats.following;
+
+  const followButton = document.querySelector("#user-profile-follow");
+  const isOwnProfile = user.id === state.user?.id;
+  followButton.hidden = isOwnProfile;
+  followButton.disabled = false;
+  followButton.className = user.following ? "community-follow following" : "community-follow";
+  followButton.textContent = user.following ? "Following" : "Follow";
+  followButton.setAttribute("aria-pressed", String(user.following));
+  followButton.setAttribute("aria-label", `${user.following ? "Unfollow" : "Follow"} ${user.name}`);
+
+  const list = document.querySelector("#user-profile-posts");
+  const fragment = document.createDocumentFragment();
+  if (!posts.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    empty.textContent = "No posts to show yet.";
+    fragment.append(empty);
+  } else {
+    posts.forEach(post => fragment.append(createPostCard(post)));
+  }
+  list.replaceChildren(fragment);
+}
+
+async function loadPublicProfile(userId) {
+  const requestId = ++state.publicProfileRequest;
+  state.publicProfile = null;
+  document.querySelector("#user-profile-title").textContent = "Loading profile…";
+  document.querySelector("#user-profile-posts").replaceChildren(Object.assign(document.createElement("div"), {
+    className: "empty-state",
+    textContent: "Loading posts…"
+  }));
+  try {
+    const result = await api(`/users/${encodeURIComponent(userId)}`);
+    if (requestId !== state.publicProfileRequest || state.viewedProfileId !== userId) return;
+    state.publicProfile = {
+      ...result,
+      posts: result.posts.map(post => ({ ...post, showComments: false }))
+    };
+    renderPublicProfile();
+  } catch (error) {
+    if (requestId !== state.publicProfileRequest || state.viewedProfileId !== userId) return;
+    document.querySelector("#user-profile-title").textContent = "Profile unavailable";
+    document.querySelector("#user-profile-posts").replaceChildren(Object.assign(document.createElement("div"), {
+      className: "empty-state",
+      textContent: error.message
+    }));
+    showToast(error.message);
   }
 }
 
@@ -577,8 +872,7 @@ async function loadProfile() {
     state.profilePosts = result.posts.map(post => ({ ...post, showComments: false }));
     state.posts = [...state.profilePosts];
     renderHeader();
-    document.querySelector("#profile-avatar").textContent = result.user.initials;
-    document.querySelector("#profile-avatar").style.setProperty("--avatar-color", result.user.color);
+    setAvatarContent(document.querySelector("#profile-avatar"), result.user);
     document.querySelector("#profile-display-name").textContent = result.user.name;
     document.querySelector("#profile-email").textContent = result.user.email;
     document.querySelector("#profile-bio").textContent = result.user.bio || "Add a short bio in Profile settings.";
@@ -589,6 +883,7 @@ async function loadProfile() {
     profileForm.elements.name.value = result.user.name;
     profileForm.elements.bio.value = result.user.bio;
     profileForm.elements.color.value = result.user.color;
+    updateAvatarPreview();
     const appForm = document.querySelector("#app-settings-form");
     appForm.elements.theme.value = result.user.theme;
     appForm.elements.liveUpdates.checked = result.user.liveUpdates;
@@ -601,8 +896,26 @@ async function loadProfile() {
 }
 
 async function setActiveView(view) {
-  const allowedViews = ["home", "discover", "communities", "saved", "profile"];
-  state.activeView = allowedViews.includes(view) ? view : "home";
+  const profileRoute = /^user\/([^/]+)$/.exec(view);
+  let profileId = null;
+  if (profileRoute) {
+    try {
+      profileId = decodeURIComponent(profileRoute[1]);
+    } catch {
+      showToast("That profile link is invalid.");
+      window.location.hash = "home";
+      return;
+    }
+  }
+  const infoViews = ["about", "guidelines", "privacy"];
+  const allowedViews = ["home", "discover", "communities", "saved", "profile", ...infoViews];
+  if (profileRoute) {
+    state.activeView = "user-profile";
+    state.viewedProfileId = profileId;
+  } else {
+    state.activeView = allowedViews.includes(view) ? view : "home";
+    state.viewedProfileId = null;
+  }
   if (!state.user && ["communities", "saved", "profile"].includes(state.activeView)) {
     state.activeView = "home";
     window.location.hash = "home";
@@ -616,22 +929,42 @@ async function setActiveView(view) {
   });
   const homeOnly = [
     document.querySelector(".welcome"),
+    featureDemo,
     document.querySelector("#stories-card"),
     document.querySelector("#composer")
   ];
   homeOnly.forEach(element => { element.hidden = state.activeView !== "home"; });
   document.querySelector("#communities-view").hidden = state.activeView !== "communities";
   document.querySelector("#profile-view").hidden = state.activeView !== "profile";
-  document.querySelector("#feed-list").hidden = ["communities", "profile"].includes(state.activeView);
+  document.querySelector("#user-profile-view").hidden = state.activeView !== "user-profile";
+  document.querySelector("#info-view").hidden = !infoViews.includes(state.activeView);
+  document.querySelectorAll("[data-info-panel]").forEach(panel => {
+    panel.hidden = panel.dataset.infoPanel !== state.activeView;
+  });
+  document.querySelectorAll("[data-info-link]").forEach(link => {
+    const active = link.dataset.infoLink === state.activeView;
+    link.classList.toggle("active", active);
+    if (link.matches('[role="tab"]')) link.setAttribute("aria-selected", String(active));
+  });
+  document.querySelector("#info-title").textContent = ({
+    about: "About Gather",
+    guidelines: "Community guidelines",
+    privacy: "Privacy"
+  })[state.activeView] || "About Gather";
+  const hideFeed = ["communities", "profile", "user-profile", ...infoViews].includes(state.activeView);
+  document.querySelector("#feed-list").hidden = hideFeed;
   const toolbar = document.querySelector(".feed-toolbar");
-  toolbar.hidden = ["communities", "profile"].includes(state.activeView);
-  document.querySelector(".live-row").hidden = ["communities", "saved", "profile"].includes(state.activeView);
+  toolbar.hidden = hideFeed;
+  document.querySelector(".live-row").hidden = ["communities", "saved", "profile", "user-profile", ...infoViews].includes(state.activeView);
   document.querySelector("#feed-title").textContent = ({
     home: "Happening now",
     discover: "Discover moments",
     saved: "Your saved posts"
   })[state.activeView] || "Happening now";
   document.querySelector(".tabs").hidden = state.activeView !== "home";
+  document.querySelector("#communities-view").hidden = state.activeView !== "communities";
+  document.querySelector("#profile-view").hidden = state.activeView !== "profile";
+  document.querySelector("#user-profile-view").hidden = state.activeView !== "user-profile";
   setProfileTab(state.profileTab);
   setSettingsTab(state.settingsTab);
 
@@ -641,6 +974,10 @@ async function setActiveView(view) {
     await loadSavedPosts();
   } else if (state.activeView === "profile") {
     await loadProfile();
+  } else if (state.activeView === "user-profile") {
+    await loadPublicProfile(state.viewedProfileId);
+  } else if (infoViews.includes(state.activeView)) {
+    return;
   } else {
     await loadFeed();
   }
@@ -730,7 +1067,12 @@ async function updateSession(user) {
     state.activeView = "home";
     window.location.hash = "home";
   }
-  await setActiveView(state.activeView);
+  const currentView = state.activeView === "user-profile" && state.viewedProfileId
+    ? `user/${encodeURIComponent(state.viewedProfileId)}`
+    : state.pendingView || state.activeView;
+  if (state.pendingView) window.location.hash = state.pendingView;
+  state.pendingView = null;
+  await setActiveView(currentView);
   await loadStories();
 }
 
@@ -748,7 +1090,9 @@ async function handlePostAction(event) {
   const button = event.target.closest("button[data-action]");
   if (!button) return;
   const postId = button.closest(".feed-card")?.dataset.postId;
-  const post = state.posts.find(item => item.id === postId);
+  const post = state.posts.find(item => item.id === postId)
+    ?? state.publicProfile?.posts.find(item => item.id === postId);
+  const postList = button.closest(".feed-list");
   if (!post) return;
 
   if (!state.user && button.dataset.action !== "comment") {
@@ -763,76 +1107,144 @@ async function handlePostAction(event) {
   if (button.dataset.action === "like") {
     const previousLiked = post.liked;
     const previousLikes = post.likes;
+    const actionKey = `${post.id}:like`;
+    if (state.pendingPostActions.has(actionKey)) return;
+    state.pendingPostActions.add(actionKey);
     post.liked = !previousLiked;
     post.likes += post.liked ? 1 : -1;
-    renderFeed();
+    updateRenderedPost(post, `button[data-action="${button.dataset.action}"]`, postList);
     try {
       const result = await api(`/posts/${encodeURIComponent(post.id)}/like`, { method: "POST" });
       post.liked = result.liked;
       post.likes = result.likes;
-      renderFeed();
     } catch (error) {
       post.liked = previousLiked;
       post.likes = previousLikes;
-      renderFeed();
       if (error instanceof ApiError && error.status === 401) openAuth();
       else showToast(error.message);
+    } finally {
+      state.pendingPostActions.delete(actionKey);
+      updateRenderedPost(post, `button[data-action="${button.dataset.action}"]`, postList);
     }
   } else if (button.dataset.action === "comment") {
     post.showComments = !post.showComments;
-    renderFeed();
-    if (post.showComments) {
-      button.closest(".feed-list")
-        ?.querySelector(`[data-post-id="${CSS.escape(postId)}"] .comment-form input`)?.focus();
-    }
+    updateRenderedPost(post, post.showComments ? ".comment-form input" : null, postList);
   } else if (button.dataset.action === "share") {
+    const actionKey = `${post.id}:share`;
+    if (state.pendingPostActions.has(actionKey)) return;
+    state.pendingPostActions.add(actionKey);
+    updateRenderedPost(post, `button[data-action="${button.dataset.action}"]`, postList);
     try {
       await api(`/posts/${encodeURIComponent(post.id)}/share`, { method: "POST" });
       post.shared = true;
-      renderFeed();
       showToast("Shared with your circle.");
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) openAuth();
       else showToast(error.message);
+    } finally {
+      state.pendingPostActions.delete(actionKey);
+      updateRenderedPost(post, `button[data-action="${button.dataset.action}"]`, postList);
     }
   } else if (button.dataset.action === "save") {
     const previousSaved = post.saved;
+    const previousIndex = state.posts.indexOf(post);
+    const actionKey = `${post.id}:save`;
+    if (state.pendingPostActions.has(actionKey)) return;
+    state.pendingPostActions.add(actionKey);
     post.saved = !previousSaved;
     if (state.activeView === "saved" && !post.saved) {
       state.posts = state.posts.filter(item => item.id !== post.id);
     }
-    renderFeed();
+    updateRenderedPost(post, `button[data-action="${button.dataset.action}"]`, postList);
     try {
       const result = await api(`/posts/${encodeURIComponent(post.id)}/save`, { method: "POST" });
       post.saved = result.saved;
       if (state.activeView === "saved" && !result.saved) {
         state.posts = state.posts.filter(item => item.id !== post.id);
       }
-      renderFeed();
+      if (state.activeView === "saved" && !result.saved) {
+        feedList.querySelector(`[data-post-id="${CSS.escape(post.id)}"]`)?.remove();
+        if (!feedList.querySelector(".feed-card")) renderFeed();
+      } else {
+        updateRenderedPost(post, `button[data-action="${button.dataset.action}"]`, postList);
+      }
       showToast(result.saved ? "Post saved for later." : "Post removed from saved.");
     } catch (error) {
       post.saved = previousSaved;
-      if (state.activeView === "saved" && previousSaved) state.posts.push(post);
-      renderFeed();
+      if (state.activeView === "saved" && previousSaved && !state.posts.includes(post)) {
+        state.posts.splice(previousIndex, 0, post);
+      }
+      updateRenderedPost(post, `button[data-action="${button.dataset.action}"]`, postList);
       if (error instanceof ApiError && error.status === 401) openAuth();
       else showToast(error.message);
+    } finally {
+      state.pendingPostActions.delete(actionKey);
+      updateRenderedPost(post, `button[data-action="${button.dataset.action}"]`, postList);
     }
   }
 }
 feedList.addEventListener("click", handlePostAction);
 document.querySelector("#profile-posts").addEventListener("click", handlePostAction);
+document.querySelector("#user-profile-posts").addEventListener("click", handlePostAction);
 
 document.querySelector("#communities-list").addEventListener("click", async event => {
   const button = event.target.closest("button[data-user-id]");
   if (!button) return;
-  button.disabled = true;
+  const card = button.closest(".community-card");
+  const person = state.communities.find(item => item.id === button.dataset.userId);
+  if (!person) return;
+  const previousFollowing = person.following;
+  const previousFollowers = person.followers;
+  person.following = !previousFollowing;
+  person.followers += person.following ? 1 : -1;
+  updateCommunityCard(card, person, true);
   try {
-    await api(`/users/${encodeURIComponent(button.dataset.userId)}/follow`, { method: "POST" });
-    await loadCommunities();
+    const result = await api(`/users/${encodeURIComponent(person.id)}/follow`, { method: "POST" });
+    person.following = result.following;
+    person.followers = previousFollowers + (result.following ? 1 : -1);
+    updateCommunityCard(card, person);
   } catch (error) {
-    button.disabled = false;
+    person.following = previousFollowing;
+    person.followers = previousFollowers;
+    updateCommunityCard(card, person);
     if (error instanceof ApiError && error.status === 401) openAuth();
     else showToast(error.message);
+  }
+});
+
+document.querySelector("#user-profile-follow").addEventListener("click", async event => {
+  const button = event.currentTarget;
+  const profile = state.publicProfile;
+  if (!profile || profile.user.id === state.user?.id) return;
+  if (!state.user) {
+    openAuth();
+    return;
+  }
+  const wasFollowing = profile.user.following;
+  profile.user.following = !wasFollowing;
+  profile.stats.followers += profile.user.following ? 1 : -1;
+  button.className = profile.user.following ? "community-follow following" : "community-follow";
+  button.textContent = profile.user.following ? "Following" : "Follow";
+  button.setAttribute("aria-pressed", String(profile.user.following));
+  button.setAttribute("aria-label", `${profile.user.following ? "Unfollow" : "Follow"} ${profile.user.name}`);
+  document.querySelector("#user-profile-follower-count").textContent = profile.stats.followers;
+  button.disabled = true;
+  try {
+    const result = await api(`/users/${encodeURIComponent(profile.user.id)}/follow`, { method: "POST" });
+    profile.user.following = result.following;
+    profile.stats.followers += Number(result.following) - Number(!wasFollowing);
+  } catch (error) {
+    profile.user.following = wasFollowing;
+    profile.stats.followers += Number(wasFollowing) - Number(!wasFollowing);
+    if (error instanceof ApiError && error.status === 401) openAuth();
+    else showToast(error.message);
+  } finally {
+    button.disabled = false;
+    button.className = profile.user.following ? "community-follow following" : "community-follow";
+    button.textContent = profile.user.following ? "Following" : "Follow";
+    button.setAttribute("aria-pressed", String(profile.user.following));
+    button.setAttribute("aria-label", `${profile.user.following ? "Unfollow" : "Follow"} ${profile.user.name}`);
+    document.querySelector("#user-profile-follower-count").textContent = profile.stats.followers;
   }
 });
 
@@ -844,23 +1256,22 @@ async function handleCommentSubmit(event) {
     return;
   }
   const card = event.target.closest(".feed-card");
-  const post = state.posts.find(item => item.id === card.dataset.postId);
+  const post = state.posts.find(item => item.id === card.dataset.postId)
+    ?? state.publicProfile?.posts.find(item => item.id === card.dataset.postId);
+  const postList = event.target.closest(".feed-list");
   const text = event.target.elements.comment.value.trim();
   if (!post || !text) return;
 
   const submit = event.target.querySelector("button[type=submit]");
   submit.disabled = true;
   try {
-    await api(`/posts/${encodeURIComponent(post.id)}/comments`, {
+    const result = await api(`/posts/${encodeURIComponent(post.id)}/comments`, {
       method: "POST",
       body: { text }
     });
+    post.comments.push(result.comment);
     post.showComments = true;
-    if (state.activeView === "profile") await loadProfile();
-    else if (state.activeView === "saved") await loadSavedPosts();
-    else await loadFeed();
-    document.querySelector(`#profile-posts [data-post-id="${CSS.escape(post.id)}"] .comment-form input`)
-      ?.focus();
+    updateRenderedPost(post, ".comment-form input", postList);
   } catch (error) {
     submit.disabled = false;
     if (error instanceof ApiError && error.status === 401) openAuth();
@@ -869,6 +1280,7 @@ async function handleCommentSubmit(event) {
 }
 feedList.addEventListener("submit", handleCommentSubmit);
 document.querySelector("#profile-posts").addEventListener("submit", handleCommentSubmit);
+document.querySelector("#user-profile-posts").addEventListener("submit", handleCommentSubmit);
 
 document.querySelector("#composer").addEventListener("submit", async event => {
   event.preventDefault();
@@ -884,12 +1296,20 @@ document.querySelector("#composer").addEventListener("submit", async event => {
   }
   publishButton.disabled = true;
   try {
-    await api("/posts", { method: "POST", body: mediaFormData(text, file) });
+    const result = await api("/posts", { method: "POST", body: mediaFormData(text, file) });
     composeInput.value = "";
     postMediaInput.value = "";
     document.querySelector("#remove-post-media").hidden = true;
     updateMediaPreview(postMediaInput, postMediaPreview);
-    await loadFeed();
+    const post = { ...result.post, showComments: false };
+    state.posts.unshift(post);
+    const matchesCircle = state.filter !== "following" || post.following || post.author.id === state.user.id;
+    const matchesSearch = !state.search.trim()
+      || `${post.author.name} ${post.text}`.toLocaleLowerCase().includes(state.search.trim().toLocaleLowerCase());
+    if (matchesCircle && matchesSearch) {
+      feedList.querySelector(".empty-state")?.remove();
+      feedList.prepend(createPostCard(post));
+    }
     showToast("Your moment is live.");
   } catch (error) {
     publishButton.disabled = false;
@@ -924,6 +1344,19 @@ searchInput.addEventListener("input", () => {
     if (state.activeView === "saved") renderFeed();
     else loadFeed();
   }, 200);
+});
+
+featureDemo.addEventListener("click", event => {
+  const button = event.target.closest("button[data-demo-action]");
+  if (!button) return;
+  if (button.dataset.demoAction === "like") {
+    state.featureDemo.liked = !state.featureDemo.liked;
+    state.featureDemo.likes += state.featureDemo.liked ? 1 : -1;
+  } else if (button.dataset.demoAction === "save") {
+    state.featureDemo.saved = !state.featureDemo.saved;
+  }
+  state.featureDemo.updates += 1;
+  renderFeatureDemo();
 });
 
 document.querySelector("#for-you-tab").addEventListener("click", () => {
@@ -1035,8 +1468,55 @@ document.querySelectorAll(".nav-link[data-view]").forEach(link => {
     if (window.location.hash === hash) setActiveView(link.dataset.view);
   });
 });
+document.querySelectorAll("[data-info-link]").forEach(link => {
+  link.addEventListener("click", () => {
+    const hash = `#${link.dataset.infoLink}`;
+    if (window.location.hash === hash) setActiveView(link.dataset.infoLink);
+  });
+});
 window.addEventListener("hashchange", () => {
   setActiveView(window.location.hash.slice(1));
+});
+
+function navigateToUserProfile(userId) {
+  if (state.user?.id === userId) {
+    state.profileTab = "posts";
+    if (window.location.hash === "#profile") setActiveView("profile");
+    else window.location.hash = "profile";
+    return;
+  }
+  const route = `user/${encodeURIComponent(userId)}`;
+  if (window.location.hash === `#${route}`) setActiveView(route);
+  else window.location.hash = route;
+}
+
+document.addEventListener("click", event => {
+  const profileTrigger = event.target.closest("[data-profile-user-id]");
+  if (profileTrigger) {
+    if (profileTrigger.closest("#story-dialog")) storyDialog.close();
+    navigateToUserProfile(profileTrigger.dataset.profileUserId);
+  }
+});
+document.querySelector("#back-to-feed").addEventListener("click", () => {
+  window.location.hash = "home";
+});
+document.querySelector("#info-back-home").addEventListener("click", () => {
+  window.location.hash = "home";
+});
+document.querySelectorAll("[data-info-action]").forEach(button => {
+  button.addEventListener("click", () => {
+    if (button.dataset.infoAction === "home") {
+      window.location.hash = "home";
+    } else if (button.dataset.infoAction === "settings") {
+      state.profileTab = "settings";
+      if (!state.user) {
+        state.pendingView = "profile";
+        openAuth();
+        return;
+      }
+      window.location.hash = "profile";
+    }
+  });
 });
 
 const profileMenuToggle = document.querySelector("#profile-menu-toggle");
@@ -1100,8 +1580,7 @@ document.querySelector("#profile-settings-form").addEventListener("submit", asyn
     document.querySelector("#profile-display-name").textContent = result.user.name;
     document.querySelector("#profile-email").textContent = result.user.email;
     document.querySelector("#profile-bio").textContent = result.user.bio || "Add a short bio in Profile settings.";
-    document.querySelector("#profile-avatar").textContent = result.user.initials;
-    document.querySelector("#profile-avatar").style.setProperty("--avatar-color", result.user.color);
+    setAvatarContent(document.querySelector("#profile-avatar"), result.user);
     state.profilePosts = state.profilePosts.map(post => ({
       ...post,
       author: post.author.id === result.user.id
@@ -1122,6 +1601,44 @@ document.querySelector("#profile-settings-form").addEventListener("submit", asyn
   } catch (error) {
     message.textContent = error.message;
     message.hidden = false;
+  }
+});
+avatarUploadInput.addEventListener("change", updateAvatarPreview);
+document.querySelector("#avatar-settings-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const message = document.querySelector("#avatar-settings-message");
+  const button = document.querySelector("#avatar-upload-button");
+  const file = avatarUploadInput.files?.[0];
+  if (!file) {
+    message.textContent = "Choose a profile picture to upload.";
+    message.classList.add("error");
+    message.hidden = false;
+    return;
+  }
+
+  button.disabled = true;
+  button.textContent = "Uploading…";
+  message.hidden = true;
+  message.classList.remove("error");
+  try {
+    const formData = new FormData();
+    formData.set("avatar", file, file.name);
+    const result = await api("/auth/profile/avatar", { method: "PUT", body: formData });
+    state.user = result.user;
+    updateAvatarReferences(result.user);
+    form.reset();
+    updateAvatarPreview();
+    message.textContent = "Profile picture updated.";
+    message.hidden = false;
+  } catch (error) {
+    message.textContent = error.message;
+    message.classList.add("error");
+    message.hidden = false;
+    if (error instanceof ApiError && error.status === 401) openAuth();
+  } finally {
+    button.disabled = false;
+    button.textContent = "Upload profile picture";
   }
 });
 document.querySelector("#app-settings-form").addEventListener("submit", async event => {
@@ -1178,8 +1695,22 @@ document.querySelector("#today-label").textContent = new Intl.DateTimeFormat("en
 renderHeader();
 renderComposer();
 renderFeed();
+renderFeatureDemo();
 renderStories();
 setAuthMode("login");
+
+const appDomObserver = new MutationObserver(records => {
+  const record = records.find(mutation => !featureDemo.contains(mutation.target));
+  if (record) recordFeatureApplicationUpdate(record.target);
+});
+appDomObserver.observe(document.body, {
+  attributes: true,
+  characterData: true,
+  childList: true,
+  subtree: true
+});
+document.addEventListener("input", event => recordFeatureApplicationUpdate(event.target), true);
+document.addEventListener("change", event => recordFeatureApplicationUpdate(event.target), true);
 
 try {
   const [config, session] = await Promise.all([api("/config"), api("/auth/me")]);

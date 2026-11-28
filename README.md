@@ -51,9 +51,11 @@ Demo data is disabled by default in production. Set `SEED_DEMO_DATA=true` only w
 - `GET /api/auth/me` — current signed-in user
 - `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`
 - `PUT /api/auth/profile` — update your display name, bio, and profile color
+- `PUT /api/auth/profile/avatar` — upload a JPEG, PNG, GIF, or WebP profile picture (up to 5 MB)
 - `PUT /api/auth/settings` — persist appearance and live-feed preferences
 - `PUT /api/auth/password` — change your password after verifying the current password
 - `GET /api/profile` — your profile summary, post/follower counts, and posts
+- `GET /api/users/:userId` — a public profile and its posts, without private account details
 - `GET /api/posts?filter=for-you&search=...` — feed
 - `GET /api/communities` — people and follow status for the signed-in user
 - `POST /api/users/:userId/follow` — toggle following a person
